@@ -1,0 +1,297 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Waveform from '../widget/Waveform'
+
+// In-window companion: captures the mic IN the app (so it has permission — unlike a
+// spawned helper), segments turns with energy VAD, sends each turn to the Claw brain
+// (/listen), shows the waveform + your transcript + status, and speaks the reply with
+// the OS voice. Half-duplex: the mic ignores audio while Claw is thinking/speaking.
+
+const BRAIN = 'http://127.0.0.1:8848'
+
+// VAD tuning (mirrors core/companion.py)
+const FRAME = 2048
+const SILENCE_HANGOVER_MS = 800
+const MIN_SPEECH_MS = 350
+const START_FRAMES = 3
+const ENERGY_MARGIN = 2.2
+const ABS_FLOOR = 0.008          // RMS floor so dead-silent rooms still gate
+
+type Status = 'idle' | 'listening' | 'thinking' | 'speaking'
+type Turn = { role: 'user' | 'claw'; text: string; route?: string }
+
+export default function Companion({ triggerSignal }: { triggerSignal?: number }) {
+  const [status, setStatus] = useState<Status>('idle')
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
+
+  const statusRef = useRef<Status>('idle')
+  const streamRef = useRef<MediaStream | null>(null)
+  const ctxRef = useRef<AudioContext | null>(null)
+  const procRef = useRef<ScriptProcessorNode | null>(null)
+  const historyRef = useRef<{ role: string; content: string }[]>([])
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  // VAD accumulation state
+  const bufRef = useRef<Float32Array[]>([])
+  const speakingRef = useRef(false)
+  const speechFramesRef = useRef(0)
+  const silenceMsRef = useRef(0)
+  const floorRef = useRef<number | null>(null)
+  const calibFramesRef = useRef<number[]>([])
+
+  const setS = (s: Status) => { statusRef.current = s; setStatus(s) }
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  }, [turns, status])
+
+  const sendTurn = useCallback(async (wav: Blob) => {
+    setS('thinking')
+    try {
+      const fd = new FormData()
+      fd.append('audio', wav, 'turn.wav')
+      fd.append('speak', 'false')   // renderer speaks via the OS voice
+      fd.append('history', JSON.stringify(historyRef.current.slice(-12)))
+      const res = await fetch(`${BRAIN}/listen`, { method: 'POST', body: fd })
+      const data = await res.json()
+      const said = (data.transcript || '').trim()
+      const reply = (data.speak || data.answer || '').trim()
+      if (!said) { setS('listening'); return }   // heard noise, not speech
+      setTurns((t) => [...t, { role: 'user', text: said }])
+      if (reply) {
+        setTurns((t) => [...t, { role: 'claw', text: reply, route: data.route }])
+        historyRef.current.push({ role: 'user', content: said })
+        historyRef.current.push({ role: 'assistant', content: data.answer || reply })
+        speak(reply)
+      } else {
+        setS('listening')
+      }
+    } catch (e) {
+      setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
+      setS('listening')
+    }
+  }, [])
+
+  const speak = useCallback((text: string) => {
+    setS('speaking')
+    try {
+      window.speechSynthesis.cancel()
+      const u = new SpeechSynthesisUtterance(text)
+      u.rate = 1.05
+      u.onend = () => setS('listening')
+      u.onerror = () => setS('listening')
+      window.speechSynthesis.speak(u)
+    } catch {
+      setS('listening')
+    }
+  }, [])
+
+  const onFrame = useCallback((input: Float32Array) => {
+    // Half-duplex: ignore mic unless we're actively listening
+    if (statusRef.current !== 'listening') return
+
+    let sum = 0
+    for (let i = 0; i < input.length; i++) sum += input[i] * input[i]
+    const rms = Math.sqrt(sum / input.length)
+
+    // calibrate noise floor from the first ~10 frames
+    if (floorRef.current === null) {
+      calibFramesRef.current.push(rms)
+      if (calibFramesRef.current.length >= 10) {
+        const med = [...calibFramesRef.current].sort((a, b) => a - b)[5]
+        floorRef.current = Math.max(med * ENERGY_MARGIN, ABS_FLOOR)
+      }
+      return
+    }
+    const loud = rms > floorRef.current
+    const frameMs = (input.length / (ctxRef.current?.sampleRate || 48000)) * 1000
+
+    if (!speakingRef.current) {
+      if (loud) {
+        speechFramesRef.current++
+        bufRef.current.push(new Float32Array(input))
+        if (speechFramesRef.current >= START_FRAMES) speakingRef.current = true
+      } else {
+        speechFramesRef.current = 0
+        bufRef.current = []
+      }
+    } else {
+      bufRef.current.push(new Float32Array(input))
+      silenceMsRef.current = loud ? 0 : silenceMsRef.current + frameMs
+      if (silenceMsRef.current >= SILENCE_HANGOVER_MS) {
+        const frames = bufRef.current
+        const totalMs = frames.length * frameMs
+        // reset for next turn
+        bufRef.current = []
+        speakingRef.current = false
+        speechFramesRef.current = 0
+        silenceMsRef.current = 0
+        if (totalMs >= MIN_SPEECH_MS) {
+          const wav = encodeWav(frames, ctxRef.current!.sampleRate)
+          sendTurn(wav)
+        }
+      }
+    }
+  }, [sendTurn])
+
+  const start = useCallback(async () => {
+    if (statusRef.current !== 'idle') return
+    setError(null)
+    setTurns([])
+    historyRef.current = []
+    floorRef.current = null
+    calibFramesRef.current = []
+    bufRef.current = []
+    speakingRef.current = false
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
+      streamRef.current = stream
+      const ctx = new AudioContext()
+      ctxRef.current = ctx
+      const source = ctx.createMediaStreamSource(stream)
+      const an = ctx.createAnalyser()
+      an.fftSize = 128
+      source.connect(an)
+      setAnalyser(an)
+      const proc = ctx.createScriptProcessor(FRAME, 1, 1)
+      proc.onaudioprocess = (e) => onFrame(e.inputBuffer.getChannelData(0))
+      source.connect(proc)
+      proc.connect(ctx.destination)
+      procRef.current = proc
+      setS('listening')
+      speak("I'm listening.")   // greet + sets speaking then back to listening
+    } catch (e) {
+      setError(`mic error: ${e instanceof Error ? e.message : e}`)
+      setS('idle')
+    }
+  }, [onFrame, speak])
+
+  const stop = useCallback(() => {
+    window.speechSynthesis.cancel()
+    procRef.current?.disconnect()
+    procRef.current = null
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    ctxRef.current?.close()
+    ctxRef.current = null
+    setAnalyser(null)
+    setS('idle')
+  }, [])
+
+  // Cmd+D (or external toggle) flips the session
+  const firstTrigger = useRef(true)
+  useEffect(() => {
+    if (firstTrigger.current) { firstTrigger.current = false; return }
+    statusRef.current === 'idle' ? start() : stop()
+  }, [triggerSignal])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => stop(), [stop])  // cleanup on unmount
+
+  const running = status !== 'idle'
+  const statusLabel = {
+    idle: 'Tap to start talking',
+    listening: 'Listening…',
+    thinking: 'Thinking…',
+    speaking: 'Speaking…',
+  }[status]
+
+  return (
+    <div className="flex flex-col h-full">
+      <h1 className="font-display text-[22px] font-extrabold text-ink mb-1">Companion</h1>
+      <p className="text-[12px] text-ink-60 mb-5">Hands-free conversation — start once, then just talk.</p>
+
+      {/* transcript */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto rounded-xl bg-surface-2 border border-border p-4 mb-4 min-h-[220px] space-y-3">
+        {turns.length === 0 && !running && (
+          <div className="h-full flex items-center justify-center text-[13px] text-ink-35">
+            Press the button (or Cmd+D) and say something.
+          </div>
+        )}
+        {turns.map((t, i) => (
+          <div key={i} className={`flex ${t.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-[13px] leading-snug ${
+              t.role === 'user' ? 'bg-ink text-white' : 'bg-cream border border-border text-ink'}`}>
+              {t.text}
+              {t.role === 'claw' && t.route && (
+                <span className="ml-2 text-[9px] uppercase tracking-wide text-ink-35">{t.route}</span>
+              )}
+            </div>
+          </div>
+        ))}
+        {status === 'thinking' && (
+          <div className="flex justify-start"><div className="px-3 py-2 rounded-2xl bg-cream border border-border text-ink-35 text-[13px]">…</div></div>
+        )}
+      </div>
+
+      {error && <p className="text-[12px] text-red-600 mb-3">{error}</p>}
+
+      {/* control bar: mic button + waveform + status */}
+      <div className="flex items-center gap-4 rounded-xl bg-cream-mid border border-border p-4">
+        <button
+          onClick={running ? stop : start}
+          className={`titlebar-no-drag w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-sm ${
+            running ? 'bg-ink text-white scale-105' : 'bg-surface-2 text-ink hover:bg-ink-07'}`}
+          aria-label={running ? 'Stop' : 'Start'}
+        >
+          {running ? <StopIcon /> : <MicIcon />}
+        </button>
+
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <span className={`w-2 h-2 rounded-full ${
+              status === 'listening' ? 'bg-green-500 animate-pulse'
+              : status === 'thinking' ? 'bg-amber-500 animate-pulse'
+              : status === 'speaking' ? 'bg-blue-500 animate-pulse' : 'bg-ink-35'}`} />
+            <span className="text-[12px] font-medium text-ink">{statusLabel}</span>
+          </div>
+          <div className="h-[24px]">
+            {analyser && status === 'listening'
+              ? <Waveform analyserNode={analyser} color="rgba(26,23,20,0.6)" width={260} height={24} />
+              : <div className="text-[11px] text-ink-35">{running ? 'mic paused while Claw replies' : 'idle'}</div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── helpers ──
+
+function encodeWav(frames: Float32Array[], srcRate: number, outRate = 16000): Blob {
+  // concat
+  let len = 0
+  for (const f of frames) len += f.length
+  const merged = new Float32Array(len)
+  let o = 0
+  for (const f of frames) { merged.set(f, o); o += f.length }
+  // downsample (linear)
+  const ratio = srcRate / outRate
+  const outLen = Math.floor(merged.length / ratio)
+  const out = new Int16Array(outLen)
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)]))
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff
+  }
+  // WAV header
+  const buf = new ArrayBuffer(44 + out.length * 2)
+  const v = new DataView(buf)
+  const ws = (off: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)) }
+  ws(0, 'RIFF'); v.setUint32(4, 36 + out.length * 2, true); ws(8, 'WAVE')
+  ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true)
+  v.setUint32(24, outRate, true); v.setUint32(28, outRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true)
+  ws(36, 'data'); v.setUint32(40, out.length * 2, true)
+  for (let i = 0; i < out.length; i++) v.setInt16(44 + i * 2, out[i], true)
+  return new Blob([buf], { type: 'audio/wav' })
+}
+
+function MicIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" /><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0" /><line x1="8" y1="12" x2="8" y2="14.5" />
+    </svg>
+  )
+}
+function StopIcon() {
+  return <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5" /></svg>
+}

@@ -1,0 +1,102 @@
+# Claw — personal voice copilot
+
+A system-wide voice assistant for Abhijeeth's Mac mini. Press a hotkey on **any**
+screen, talk, and Claw answers out loud — grounded in everything it knows about you,
+with research and decisions saved into your Obsidian vault as a living graph.
+
+Not a chatbot in a tab. It belongs to the machine.
+
+> Rewritten from the old `job-radar` project. The job scanner lives in `RETIRED/`.
+
+## What it is
+
+```
+ hotkey on any screen
+        │  speak
+        ▼
+ ┌─────────────┐   local STT (parakeet-mlx, M4-native)
+ │  voice-app  │──────────────┐
+ │  (Electron) │   screenshot │  transcript + screen context
+ └─────────────┘              ▼
+                       ┌───────────────┐   fast: OpenRouter chat (~1-3s)
+                       │   Claw Core   │   research: web-grounded model -> note in Obsidian
+                       │   (FastAPI)   │   agent: OpenClaw tools / automations / schedules
+                       └───────┬───────┘
+            ┌──────────────────┼───────────────────┐
+            ▼                  ▼                   ▼
+     Obsidian vault      OpenClaw brain        macOS `say`
+     (Winterfell)        (tools, schedules)    (speaks reply)
+```
+
+Three lanes, fastest-capable-first (see `config.yaml`):
+
+| Lane | When | Engine | Speed |
+|---|---|---|---|
+| **fast** | quick chat / reasoning | OpenRouter direct | ~1-3s |
+| **research** | "research / find / what is …" | OpenRouter web-grounded → saves a linked note | ~3-8s |
+| **agent** | "schedule / remind / send / run …" | OpenClaw agent (local tools) | 60-180s (background) |
+
+The slow `claude-cli` OpenClaw backend is deliberately kept *off* the conversational
+path — that's what made the bare assistant "feel like ChatGPT."
+
+## Layout
+
+```
+core/
+  server.py    FastAPI on loopback — /ask, /listen, /health
+  router.py    lane selection (fast | research | agent) + persistence
+  fast.py      direct OpenRouter (chat + web-grounded research)
+  openclaw.py  bridge to the OpenClaw brain + reads the OpenRouter key
+  context.py   personal context (USER.md + relevant vault notes)
+  memory.py    Obsidian vault: notes, [[links]], daily log, retrieval
+  stt.py       local speech-to-text (parakeet-mlx)
+  tts.py       macOS native speech (`say`)
+config.yaml    vault path, models, voice, triggers
+voice-app/     Electron front-end (refactored from unmute-dictation) — hotkey + screen
+scripts/claw.sh  launcher: starts the OpenClaw gateway, then Claw Core
+RETIRED/       the old job-radar scanner
+```
+
+## Run
+
+```bash
+# one-time
+brew install ffmpeg
+pyenv local 3.12.3 && python -m venv .venv
+.venv/bin/pip install parakeet-mlx mlx fastapi "uvicorn[standard]" pyyaml \
+                      pyobjc-framework-Cocoa python-multipart soundfile requests \
+                      numpy pynput
+
+# start core (also brings up the OpenClaw gateway)
+./scripts/claw.sh
+```
+
+Then talk to it:
+
+```bash
+# text path
+curl -s localhost:8848/ask -H 'content-type: application/json' \
+  -d '{"text":"research the latest Solana news and save it"}'
+
+# voice path (front-end posts a clip)
+curl -s localhost:8848/listen -F audio=@clip.wav
+```
+
+A research request lands as a linked markdown note under `~/Documents/Winterfell/claw/`.
+
+## Config
+
+- **Vault**: `vault_path` in `config.yaml` (default `~/Documents/Winterfell`).
+- **Provider keys**: read from the environment or `.env` in this directory
+  (`core/creds.py`) — `OPENROUTER_API_KEY`, `NOVITA_API_KEY`, … per the `llm_chain`
+  in `config.yaml`, plus `BRAVE_API_KEY` for research. Any one live key in the chain
+  is enough; `prefer_claude_cli: true` runs keyless on the local Claude subscription.
+- **Voice**: `tts.voice` / `tts.rate`; STT model under `stt.model`.
+
+## Roadmap
+
+- **Phase A — voice copilot** (current): hotkey → STT → research → Obsidian → speak.
+- **Phase B — second brain**: vault as canonical memory, two-way sync with OpenClaw,
+  retrieval over the graph.
+- **Phase C — proactive daemon**: schedules/automations via OpenClaw — morning briefs,
+  watchers, surfaced by voice/Telegram.
