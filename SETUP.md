@@ -24,11 +24,14 @@
 
 ```bash
 ./scripts/talk.sh          # hold Right Option, speak, release → Claw answers aloud
+./scripts/wake.sh          # always-on: say "hey claw …" / "claw agent …" hands-free
 ```
 
 - "What's a good vol-scaled position size?" → quick spoken answer (fast lane)
 - "Research the latest Solana news and save it" → web research → note in Obsidian → spoken summary
-- "Schedule a daily 9am market brief" → OpenClaw agent (automations)
+- "Claw agent, schedule a daily 9am market brief" → background OpenClaw job →
+  notification + spoken summary + vault note when done ("what are my agents doing?" for status)
+- "Teach me this Figma panel" → step-by-step plan + highlight on the first target
 - "Explain what's on my screen" → screenshot → vision answer (needs Screen Recording perm)
 
 Research notes land in `~/Documents/Winterfell/claw/`, auto-linked into your graph,

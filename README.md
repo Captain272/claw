@@ -28,13 +28,22 @@ Not a chatbot in a tab. It belongs to the machine.
      (Winterfell)        (tools, schedules)    (speaks reply)
 ```
 
-Three lanes, fastest-capable-first (see `config.yaml`):
+Lanes, fastest-capable-first (see `config.yaml` triggers):
 
 | Lane | When | Engine | Speed |
 |---|---|---|---|
-| **fast** | quick chat / reasoning | OpenRouter direct | ~1-3s |
-| **research** | "research / find / what is …" | OpenRouter web-grounded → saves a linked note | ~3-8s |
-| **agent** | "schedule / remind / send / run …" | OpenClaw agent (local tools) | 60-180s (background) |
+| **fast** | quick chat / reasoning | provider chain / claude-cli | ~1-3s |
+| **research** | "research / find / what is …" | Brave + chain (saves a note on save-intent) | ~3-8s |
+| **recall** | "what did I / my notes on …" | vault + supermemory retrieval | ~1-3s |
+| **capture** | "remember that …" | direct vault write | instant |
+| **guide** | "teach me / walk me through …" | vision plan + on-screen highlight `point` | ~3-8s |
+| **point** | "click on / type in …" | vision locate + mouse-controller | ~2-5s |
+| **agent** | "schedule / send / run / claw agent …" | OpenClaw agent as a background job (`/jobs`) | async ack, notify on done |
+| **status** | "what are my agents doing?" | job registry | instant |
+
+Always-on wake mode: `./scripts/wake.sh` — say "hey claw …" (chat) or
+"claw agent …" (background agent); everything else is dropped locally. Barge-in
+supported: start talking and Claw stops speaking.
 
 The slow `claude-cli` OpenClaw backend is deliberately kept *off* the conversational
 path — that's what made the bare assistant "feel like ChatGPT."
@@ -95,8 +104,6 @@ A research request lands as a linked markdown note under `~/Documents/Winterfell
 
 ## Roadmap
 
-- **Phase A — voice copilot** (current): hotkey → STT → research → Obsidian → speak.
-- **Phase B — second brain**: vault as canonical memory, two-way sync with OpenClaw,
-  retrieval over the graph.
-- **Phase C — proactive daemon**: schedules/automations via OpenClaw — morning briefs,
-  watchers, surfaced by voice/Telegram.
+The full milestone task list lives in `docs/TASKS.md` (Clicky-class cursor buddy:
+persistent animated companion, always-on voice, tutor overlays, background agents,
+supermemory-backed recall).

@@ -16,23 +16,25 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] Fix temp audio/screenshot file leak per request
 - [x] README: missing `numpy`/`pynput` deps; stale OpenRouter-key claim
 - [x] `claw.sh` reads `gateway_port` from config.yaml (single source of truth)
-- [ ] `requirements.txt` with pinned deps
-- [ ] Remove dead code: `openclaw.openrouter_key()`, unused `companion.ts` spawn path
-- [ ] config.yaml honesty: `stt.engine`/`tts.engine` keys are never read — fix or implement
+- [x] `requirements.txt` with pinned deps
+- [x] Remove dead code: `openclaw.openrouter_key()` (voice-app `companion.ts` spawn path
+      still pending removal)
+- [x] config.yaml honesty: `stt.engine`/`tts.engine` marked informational-only
 
 ## M1 — voice-app teardown & rebrand (finish old ROADMAP phases 1/6/7)
-- [ ] Remove dead quota subsystem (IPC, QuotaInfo, preload, sessionManager)
-- [ ] Remove dead auth subsystem (auth:token IPC, `unmute://auth/callback` deep link,
-      sign-out flow, isDevVerified gate, 5-min fetchServerConfig refresh loop)
-- [ ] Strip vestigial provider unions (supabase/cloudflare/sarvam/cartesia/cerebras)
-- [ ] Finish unmute→Claw rebrand (~127 hits: protocol scheme, localStorage keys,
-      unmute-logo.png, comments)
-- [ ] Fix Onboarding contradiction ("no cloud key needed" on the Groq-key step)
-- [ ] LICENSE owner ("Arpit Patel" → Hamhey) + consistent copyright
-- [ ] Reconcile packaging: electron-builder.yml vs package.json build block
-      (yml wins today and is missing entitlements/extraResources)
-- [ ] Disable or configure autoUpdater (no `publish` feed exists → dead code today)
-- [ ] Surface brain liveness in UI (wire the unused `clawHealthy()`)
+- [x] Remove dead quota subsystem (IPC, QuotaInfo, preload, sessionManager)
+- [x] Remove dead auth subsystem (auth:token IPC, deep link → `claw`, sign-out flow,
+      isDevVerified gate, 5-min fetchServerConfig refresh loop)
+- [x] Strip vestigial provider unions (supabase/cloudflare/sarvam/cartesia/cerebras)
+- [x] unmute→Claw rebrand (strings, tray, protocol, onboarding key migrated,
+      claw.db rename migration; `.unmute-pill` CSS internals + docs/index.html left)
+- [x] Fix Onboarding contradiction (Groq key = optional cloud fallback, skippable)
+- [x] LICENSE owner → Hamhey
+- [x] Reconcile packaging into electron-builder.yml (entitlements, extraResources,
+      dmg layout, claw protocol; win target dropped)
+- [x] autoUpdater gated behind CLAW_AUTOUPDATE until a publish feed exists
+- [x] Brain liveness: clawHealthy() poll → `claw:health` IPC → offline pill in UI
+- [ ] Delete forked docs/index.html landing page (old project's GitHub Pages)
 
 ## M2 — Buddy: persistent visual presence
 - [ ] Transparent, click-through, always-on-top buddy window that follows the cursor
@@ -43,35 +45,38 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [ ] Tray + settings toggle, remember position offset, multi-display sanity
 
 ## M3 — Always-on voice + wake word
-- [ ] Always-on listening loop with wake-word gate — "hey claw" / "claw agent"
-      (configurable in config.yaml)
-- [ ] Cheap gate: energy VAD → local parakeet STT → prefix match (no cloud, low CPU)
-- [ ] Barge-in: stop speaking when user starts talking; stop phrases
+- [x] Always-on listening loop with wake-word gate — `wake_words` / `agent_wake_words`
+      in config.yaml; `scripts/wake.sh`; non-wake utterances dropped silently
+- [x] Cheap gate: energy VAD → local parakeet STT → tolerant prefix match
+- [x] Barge-in: `tts.stop()` on VAD trip while speaking; stop phrases kept
 - [ ] Companion auto-start (login item / launchd) so Claw is just *there*
 - [ ] Mic-privacy indicator via buddy state (listening vs idle)
 
 ## M4 — Screen vision, tutor mode & overlays
-- [ ] Guide/tutor lane: "teach me / walk me through / how do I use…" triggers
-- [ ] Step-by-step guidance: vision model plans steps against the live screenshot
-- [ ] Visual overlays: highlight ring / arrow / caption at [POINT:x,y] targets
-      (reuse pointer.py localization; draw instead of click)
+- [x] Guide/tutor lane: `guide_triggers` → screenshot-grounded 3-6 step plan,
+      first target located → `point {x,y}` in the response
+- [x] Step-by-step guidance: vision model plans steps against the live screenshot
+- [~] Visual overlays: highlight ring / caption at the returned point
+      (Electron overlay window — in progress)
 - [ ] Overlay renderer window (transparent, full-screen, click-through)
 - [ ] Rolling screen context while a conversation is active (not just one-shot)
 - [ ] Drag & drop a file onto the buddy → chat about it (PDF/text/image first)
 
 ## M5 — Agent mode
-- [ ] "claw agent …" → immediate spoken ack, OpenClaw agent runs in background
-- [ ] Job registry: id, status, result; "what are my agents doing?" recall
-- [ ] Completion: macOS notification + spoken summary + vault note
-- [ ] Buddy celebrates on completion
+- [x] "claw agent …" → immediate spoken ack, OpenClaw agent runs in background
+- [x] Job registry (core/jobs.py): id/status/result; `agent_status_triggers` lane;
+      GET /jobs + /jobs/{id}
+- [x] Completion: macOS notification + spoken summary + vault note
+- [~] Buddy celebrates on completion (in progress with M2)
 
 ## M6 — Memory: supermemory
-- [ ] Memory backend abstraction: `vault` (today) | `supermemory`
-- [ ] supermemory adapter (self-hosted or api.supermemory.ai, key via .env):
-      add on every note/capture, semantic query for recall + context grounding
-- [ ] Index existing vault notes into supermemory (one-shot backfill + on-save)
-- [ ] Replace O(vault) keyword rglob search as the default retrieval path
-- [ ] Obsidian stays the human-readable canonical store; supermemory is the index
+- [x] Memory backend abstraction (core/memory_backend.py): `vault` | `supermemory`
+- [x] supermemory adapter (v3 documents/search, 5s timeouts, graceful fallback);
+      indexes on save_note/capture, queries for recall + context grounding
+- [x] Backfill script: `python -m core.backfill_memory`
+- [ ] **Get a SUPERMEMORY_API_KEY into .env** (or self-host), flip
+      `memory_backend: supermemory`, run backfill + smoke test — blocked on key
+- [x] Obsidian stays the human-readable canonical store; supermemory is the index
 - [ ] Periodic OpenClaw↔vault re-sync (today: one-shot at startup only)
 
 ## M7 — Integrations & productivity
