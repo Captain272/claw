@@ -54,7 +54,23 @@ def screenshot():
         return None
 
 
-def locate(instruction, image_path):
+def locate(query, image_path):
+    """
+    Locate the single best UI target for `query` on the screenshot.
+    Returns (x, y) in SCREEN POINTS, or None if nothing matched / vision failed.
+    This is the pure localization half (no cursor movement) — used by the guide
+    lane to point at the first step's target without clicking.
+    """
+    try:
+        pts = locate_targets(query, image_path)
+    except Exception:
+        return None
+    if not pts:
+        return None
+    return pts[0]["x"], pts[0]["y"]
+
+
+def locate_targets(instruction, image_path):
     """
     Ask the vision model for click targets. Returns [{x, y, label}] in SCREEN POINTS
     (already scaled from image pixels), best target first.
@@ -95,7 +111,7 @@ def point_to(instruction, image_path=None, click=False, double=False, type_text=
     image_path = image_path or screenshot()
     if not image_path:
         return {"found": False, "error": "no screenshot (grant Screen Recording)"}
-    pts = locate(instruction, image_path)
+    pts = locate_targets(instruction, image_path)
     if not pts:
         return {"found": False, "error": "target not found on screen"}
     t = pts[0]

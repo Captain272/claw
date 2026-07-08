@@ -10,6 +10,7 @@ No heavyweight deps — plain markdown so Obsidian's own graph/backlinks just wo
 import datetime
 import pathlib
 import re
+import threading
 
 from . import config
 
@@ -83,7 +84,24 @@ def save_note(title, body, links=None, tags=None, source=None):
         path = notes_dir / f"{_slug(title)}-{_now().replace(' ', '-').replace(':', '')}.md"
     path.write_text("\n".join(parts))
     append_daily(f"Saved note [[{title}]]" + (f" — {source}" if source else ""))
+    # mirror into the configured memory index (supermemory when enabled) —
+    # fire-and-forget, never blocks or breaks the save. Covers capture_fact too.
+    _index_async(title, body.strip(), tags, path)
     return path
+
+
+def _index_async(title, body, tags, path):
+    """Best-effort index into the memory backend on a daemon thread."""
+    def _do():
+        try:
+            from . import memory_backend
+            memory_backend.get_backend().index_note(title, body, tags, str(path))
+        except Exception:
+            pass  # indexing must never break a save
+    try:
+        threading.Thread(target=_do, daemon=True).start()
+    except Exception:
+        pass
 
 
 def capture_fact(text, tags=None):
@@ -115,12 +133,19 @@ def context_block(query, limit=4, per_note=900):
     Build a grounded context block from the user's own notes for the recall lane.
     Returns (block_text, [titles]) — empty block if nothing relevant.
     """
-    hits = search(query, limit=limit)
+    try:
+        from . import memory_backend
+        hits = memory_backend.get_backend().query(query, k=limit)
+    except Exception:
+        hits = search(query, limit=limit)  # keep today's behavior no matter what
     if not hits:
         return "", []
     chunks, titles = [], []
     for h in hits:
-        body = read_note(h["path"], max_chars=per_note)
+        # vault hits carry a path -> read the full note; supermemory hits may
+        # only carry the indexed snippet -> use that
+        body = read_note(h["path"], max_chars=per_note) if h.get("path") else ""
+        body = body or (h.get("snippet") or "")
         if body:
             chunks.append(f"### {h['title']}\n{body}")
             titles.append(h["title"])

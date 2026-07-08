@@ -5,12 +5,16 @@ The orchestrator: pick a lane, run it, persist to memory, return a reply.
   research -> OpenRouter web-grounded model (built-in web search, fast, cited).
               Persists a linked note into the Obsidian vault. This is the Phase A
               spine: voice -> research -> save to Obsidian.
-  agent    -> full OpenClaw agent turn (local tools / automations / schedules).
-              SLOW (claude-cli backend) so it's reserved for action requests, not Q&A.
+  agent    -> OpenClaw agent turn, submitted as a BACKGROUND job (core.jobs):
+              immediate spoken ack + job_id; completion is announced via
+              notification + speech + vault note.
+  status   -> "what are my agents doing?" — spoken summary of the job registry.
+  guide    -> step-by-step walkthrough grounded in the live screenshot, with the
+              first step's UI target located on screen (returned as `point`).
 """
 import re
 
-from . import config, context, fast, memory, openclaw
+from . import config, context, fast, jobs, memory, openclaw
 
 _SAVE_INTENT = re.compile(
     r"\b(research|look up|find out|save this|remember|note that|write.*note|dig into)\b",
@@ -19,7 +23,7 @@ _SAVE_INTENT = re.compile(
 
 
 def classify(query):
-    """Return 'point', 'capture', 'recall', 'agent', 'research', or 'fast'."""
+    """Return 'point', 'status', 'capture', 'recall', 'guide', 'agent', 'research', or 'fast'."""
     c = config.load()
     low = query.lower()
     # point/click is an on-screen action — decide it before the text lanes
@@ -28,6 +32,11 @@ def classify(query):
             return "point"
     if re.search(r"\btype\b.+\b(in|into)\b", low):   # "type X in/into the Y field"
         return "point"
+    # agent status beats recall/agent ("what are my agents doing" would hit
+    # recall's "what are my" otherwise)
+    for trig in c.get("agent_status_triggers", []):
+        if trig in low:
+            return "status"
     # capture + recall win over agent/research (a second-brain ask, not a web/tool ask)
     for trig in c.get("capture_triggers", []):
         if trig in low:
@@ -35,6 +44,11 @@ def classify(query):
     for trig in c.get("recall_triggers", []):
         if trig in low:
             return "recall"
+    # guide/tutor before agent+research ("walk me through running X" must not
+    # fall into the agent lane via its "run" trigger)
+    for trig in c.get("guide_triggers", []):
+        if trig in low:
+            return "guide"
     for trig in c.get("agent_triggers", []):
         if trig in low:
             return "agent"
@@ -61,19 +75,21 @@ def _wants_screen(query):
     return any(t in low for t in config.get("screen_triggers", []))
 
 
-def answer(query, save=None, image_path=None, history=None):
+def answer(query, save=None, image_path=None, history=None, lane=None):
     """
     Run the query end-to-end.
-    Returns {route, answer, speak, note_path}.
+    Returns {route, answer, speak, note_path} (+ lane extras: job_id, point, …).
       * answer    -> full text
       * speak     -> short spoken summary (for TTS)
       * note_path -> path if a vault note was written, else None
     `image_path` -> a screenshot of the active screen; used only when the query
                     references the screen ("this", "on screen", "explain this").
     `history`    -> prior conversation turns [{role, content}] for companion mode.
+    `lane`       -> force a lane, bypassing classify() (wake mode's "claw agent …").
     """
     # Screen-context lane: question is about what's visible -> look at the screenshot.
-    if image_path and _wants_screen(query):
+    # Skipped when a lane is forced (an explicit "claw agent …" is not a screen ask).
+    if lane is None and image_path and _wants_screen(query):
         sys = context.system_prompt(query) + (
             "\n\nThe user is asking about what's on their screen (image attached). "
             "Answer for speech: concise, no markdown headers."
@@ -85,20 +101,22 @@ def answer(query, save=None, image_path=None, history=None):
         except Exception:
             pass  # fall through to normal lanes if vision fails
 
-    lane = classify(query)
+    lane = lane or classify(query)
 
     if lane == "point":
         return _point(query, image_path)
+    if lane == "status":
+        return _agent_status()
     if lane == "capture":
         return _capture(query)
     if lane == "recall":
         return _recall(query, history=history)
+    if lane == "guide":
+        return _guide(query, image_path)
     if lane == "research":
         return _research(query, save)
     if lane == "agent":
-        full = openclaw.agent_turn(query, timeout=config.get("agent_timeout", 180))
-        _body, speak = _split_summary(full)
-        return {"route": "agent", "answer": full, "speak": speak, "note_path": None}
+        return _agent(query)
 
     # fast path — degrade to research, then agent, if the direct model call fails
     sys = context.system_prompt(query)
@@ -149,6 +167,97 @@ def _point(query, image_path=None):
     spoken = f"{verb} {r['label']}" + (" and typed that in." if "type" in r["action"] else ".")
     return {"route": "point", "answer": spoken, "speak": spoken, "note_path": None,
             "target": r}
+
+
+def _agent(query):
+    """
+    Agent lane, non-blocking: submit the OpenClaw agent turn as a background job
+    and ack immediately. Completion is announced by core.jobs (notification +
+    speech + vault note). Status asks land here too when the lane was forced
+    ("claw agent status") — answer from the registry instead of spawning a job.
+    """
+    low = query.lower()
+    if any(t in low for t in config.get("agent_status_triggers", [])):
+        return _agent_status()
+    job_id = jobs.submit(query)
+    msg = "On it — I'll work on that in the background and let you know."
+    return {"route": "agent", "answer": msg, "speak": msg, "note_path": None,
+            "job_id": job_id}
+
+
+def _agent_status():
+    """Spoken summary of the background job registry ("what are my agents doing?")."""
+    s = jobs.status_summary()
+    return {"route": "status", "answer": s, "speak": s, "note_path": None,
+            "jobs": jobs.list_jobs()}
+
+
+_STEP1_RE = re.compile(r"^\s*(?:step\s*)?1\s*[.):\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+def _first_step(steps_text):
+    """Pull step 1 out of a numbered plan (fallback: first non-empty line)."""
+    m = _STEP1_RE.search(steps_text or "")
+    if m:
+        return m.group(1).strip()
+    for line in (steps_text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _guide(query, image_path=None):
+    """
+    Guide/tutor lane: a numbered step-by-step plan grounded in the live screenshot,
+    plus the FIRST actionable step's UI target as `point` {x, y} in SCREEN POINTS
+    (the Electron overlay draws there). Degrades to a plain step list (point=None)
+    when there's no screenshot or vision fails.
+    """
+    from . import pointer
+    image_path = image_path or pointer.screenshot()
+
+    base = context.system_prompt(query)
+    steps = None
+    if image_path:
+        sys = base + (
+            "\n\nThe user wants to be walked through a task. A screenshot of their "
+            "current screen is attached — ground the plan in what is actually visible. "
+            "Reply with a numbered step-by-step plan of 3-6 SHORT steps (one sentence "
+            "each, speech-friendly, no markdown headers), starting from their current "
+            "screen. Step 1 must name the exact UI element to act on first."
+        )
+        try:
+            steps = fast.vision_chat(sys, query, image_path)
+        except Exception:
+            steps = None
+
+    point = None
+    if steps and image_path:
+        first = _first_step(steps)
+        if first:
+            xy = pointer.locate(first, image_path)   # (x, y) screen points | None
+            if xy:
+                point = {"x": int(xy[0]), "y": int(xy[1])}
+
+    if not steps:  # no screenshot (or vision failed) -> plain step list
+        sys = base + (
+            "\n\nThe user wants to be walked through a task. Reply with a numbered "
+            "step-by-step plan of 3-6 SHORT steps (one sentence each, speech-friendly, "
+            "no markdown headers)."
+        )
+        try:
+            steps = fast.chat(system=sys, user=query)
+        except Exception:
+            msg = "I couldn't put a walkthrough together just now."
+            return {"route": "guide", "answer": msg, "speak": msg, "note_path": None,
+                    "point": None}
+
+    first = _first_step(steps)
+    speak = f"Step one: {first}" if first else _split_summary(steps)[1]
+    if len(speak) > 240:
+        speak = speak[:239] + "…"
+    return {"route": "guide", "answer": steps, "speak": speak, "note_path": None,
+            "point": point}
 
 
 def _capture(query):

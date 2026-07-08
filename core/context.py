@@ -41,7 +41,11 @@ def system_prompt(query=None):
         _seed()[:cap],
     ]
     if query:
-        notes = memory.search(query, limit=3)
+        try:
+            from . import memory_backend
+            notes = memory_backend.get_backend().query(query, k=3)
+        except Exception:
+            notes = memory.search(query, limit=3)  # today's behavior, no matter what
         if notes:
             recall = "\n".join(
                 f"- [[{n['title']}]]: {n['snippet']}" for n in notes

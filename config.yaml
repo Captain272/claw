@@ -76,6 +76,26 @@ research_triggers:
   - who is
   - what is
 
+# Guide/tutor lane: step-by-step walkthroughs grounded in the live screenshot,
+# with the first step's UI target located on screen (checked before research):
+guide_triggers:
+  - teach me
+  - walk me through
+  - guide me
+  - how do i
+  - show me how
+  - help me learn
+
+# Agent status: "what are my agents doing?" — spoken summary of the background
+# job registry instead of a new agent/recall run:
+agent_status_triggers:
+  - agents doing
+  - agent status
+  - agents status
+  - my agents
+  - agent doing
+  - status of my agent
+
 # Triggers that need the OpenClaw agent (local tools / automations / schedules):
 agent_triggers:
   - schedule
@@ -137,6 +157,17 @@ capture_triggers:
   - dont forget
   - jot down
 
+# --- Memory index backend ---
+# vault       -> keyword scan over the Obsidian vault (today's default, no deps)
+# supermemory -> semantic index via api.supermemory.ai (needs SUPERMEMORY_API_KEY
+#                in .env). Obsidian stays the canonical human-readable store;
+#                supermemory is only the retrieval index. Any supermemory failure
+#                falls back to the vault scan — it can never break the assistant.
+memory_backend: vault
+supermemory_base_url: "https://api.supermemory.ai"
+supermemory_add_path: "/v3/documents"        # POST {content, metadata, containerTag}
+supermemory_search_path: "/v3/search"        # POST {q, limit, containerTag}
+
 # --- Second brain: OpenClaw memory sync ---
 # Mirror OpenClaw's workspace memory into the vault so recall/search see one graph.
 openclaw_workspace: ~/.openclaw/workspace
@@ -149,12 +180,28 @@ openclaw_sync_memory_dir: memory               # also mirror memory/*.md daily n
 
 # --- Voice ---
 stt:
-  engine: parakeet-mlx                       # local, M4-native; fallback: whisper-cpp
+  engine: parakeet-mlx                       # informational only — parakeet-mlx is the
+                                             # only implemented engine (core/stt.py);
+                                             # this key is not read as a switch.
   model: mlx-community/parakeet-tdt-0.6b-v2
 tts:
-  engine: macos_say                          # native, free; `say`
+  engine: macos_say                          # informational only — macOS `say` is the
+                                             # only implemented engine (core/tts.py);
+                                             # this key is not read as a switch.
   voice: ""                                   # "" = system default; e.g. "Samantha"
   rate: 190                                   # words/min
+
+# --- Wake word (always-on companion gate: ./scripts/wake.sh) ---
+# In wake mode every utterance is transcribed LOCALLY, and only ones that start
+# with a wake phrase are processed — everything else is dropped silently (the
+# privacy gate). Agent wake words are checked first (superset match); on match
+# the phrase is stripped and the request is forced onto the agent lane.
+wake_words:
+  - hey claw
+  - claw
+agent_wake_words:
+  - hey claw agent
+  - claw agent
 
 # --- Server ---
 host: 127.0.0.1                              # loopback only

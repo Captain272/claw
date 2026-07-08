@@ -4,19 +4,27 @@ Companion mode — start once, then it's a conversation.
 Open a session and the mic stays live. Energy-based voice-activity detection
 segments your turns; when you stop talking it transcribes, answers (with the
 conversation so far in context), speaks back, and keeps listening — hands-free,
-no key between turns. Half-duplex: it stops listening while it talks so it never
-hears its own voice. Ends when you say a stop phrase ("that's all", "goodbye") or
-after a stretch of silence.
+no key between turns. Ends when you say a stop phrase ("that's all", "goodbye")
+or after a stretch of silence.
 
-This is the soul of Claw-as-companion. Reliability bits worth knowing:
+Wake mode (`python -m core.companion --wake`, ./scripts/wake.sh): always-on.
+Every utterance is transcribed LOCALLY (parakeet), and only ones that start with
+a wake phrase ("hey claw …") are processed — everything else is dropped silently.
+That local-STT prefix gate is the privacy boundary: nothing leaves the machine
+unless you addressed Claw. "claw agent …" forces the request onto the agent lane.
+
+Reliability bits worth knowing:
   * energy VAD with an auto-calibrated noise floor (no model dep)
-  * half-duplex turn-taking (mic torn down during TTS) → no echo, no barge-in yet
+  * barge-in: replies are spoken async; if you start talking over Claw, the
+    speech is killed (tts.stop()) and your utterance wins. While Claw is talking
+    the VAD threshold is raised so its own voice doesn't trip the gate.
 """
 import collections
+import functools
 import re
 import subprocess
+import sys
 import tempfile
-import time
 import wave
 
 import numpy as np
@@ -35,6 +43,8 @@ MAX_TURN_S = 30               # hard cap on one utterance
 START_SPEECH_FRAMES = 3       # consecutive speech frames to commit to "speaking"
 IDLE_TIMEOUT_S = 300          # end the session after this much total silence
 ENERGY_MARGIN = 2.2           # speech threshold = noise_floor * margin
+BARGE_MULT = 1.8              # while Claw speaks, require this much more energy
+                              # to trip the VAD (so `say` doesn't barge itself in)
 
 _STOP_PHRASES = re.compile(
     r"\b(that's all|thats all|stop listening|goodbye|good bye|bye claw|"
@@ -42,6 +52,44 @@ _STOP_PHRASES = re.compile(
     re.IGNORECASE,
 )
 
+
+# ---- wake word ----
+
+@functools.lru_cache(maxsize=32)
+def _wake_re(phrase):
+    """
+    Tolerant matcher for a wake phrase at the start of a transcript:
+    case-insensitive, survives punctuation/commas between and after the words
+    ("Hey, Claw — what's up?").
+    """
+    words = [re.escape(w) for w in phrase.split()]
+    return re.compile(
+        r"^\W*" + r"[\s,.!?;:—-]+".join(words) + r"\b[\s,.!?;:—-]*",
+        re.IGNORECASE,
+    )
+
+
+def strip_wake(text, wake_words=None, agent_wake_words=None):
+    """
+    Wake gate. If `text` starts with a wake phrase, return (rest, force_agent)
+    with the phrase stripped; otherwise None (caller drops the utterance).
+    Agent wake phrases are checked FIRST — they're a superset of the plain ones
+    ("hey claw agent …" must not match as "hey claw" + "agent …").
+    """
+    c = config.load()
+    if wake_words is None:
+        wake_words = c.get("wake_words", ["hey claw", "claw"])
+    if agent_wake_words is None:
+        agent_wake_words = c.get("agent_wake_words", ["hey claw agent", "claw agent"])
+    candidates = [(p, True) for p in agent_wake_words] + [(p, False) for p in wake_words]
+    for phrase, force_agent in candidates:
+        m = _wake_re(phrase).match(text or "")
+        if m:
+            return text[m.end():].strip(), force_agent
+    return None
+
+
+# ---- mic / VAD ----
 
 def _mic_index():
     return str(config.load().get("mic_index", "0"))
@@ -84,6 +132,7 @@ def _calibrate(proc, ms=500):
 def _record_turn(proc, threshold):
     """
     Block until one utterance completes. Returns raw PCM bytes, or b"" on idle timeout.
+    Barge-in: if the user starts talking while Claw is speaking, the speech is killed.
     """
     speech = []
     pre = collections.deque(maxlen=START_SPEECH_FRAMES)  # roll-in before commit
@@ -97,7 +146,9 @@ def _record_turn(proc, threshold):
         f = _read_frame(proc)
         if len(f) != FRAME_BYTES:
             break
-        loud = _rms(f) > threshold
+        # while Claw is talking, demand more energy so `say` can't trip its own gate
+        gate = threshold * (BARGE_MULT if tts.is_speaking() else 1.0)
+        loud = _rms(f) > gate
 
         if not speaking:
             idle_ms += FRAME_MS
@@ -106,6 +157,7 @@ def _record_turn(proc, threshold):
                 speech_frames += 1
                 if speech_frames >= START_SPEECH_FRAMES:
                     speaking = True
+                    tts.stop()              # barge-in: the user wins over `say`
                     speech.extend(pre)      # include the roll-in frames
                     silence_ms = 0
             else:
@@ -135,18 +187,30 @@ def _pcm_to_wav(pcm):
     return path
 
 
-def run():
-    """Run the companion conversation loop until a stop phrase or idle timeout."""
-    print("[companion] warming up …", flush=True)
+def run(wake=False):
+    """
+    Run the companion conversation loop until a stop phrase or idle timeout.
+    wake=True -> always-on: only utterances starting with a wake word are
+    processed (agent wake words force the agent lane); no idle timeout.
+    """
+    print(f"[companion] warming up{' (wake mode)' if wake else ''} …", flush=True)
     stt.warm()
-    tts.speak("I'm listening.", blocking=True)
+    if wake:
+        words = config.load().get("wake_words", ["hey claw"])
+        tts.speak(f"Say {words[0]} when you need me.", blocking=True)
+    else:
+        tts.speak("I'm listening.", blocking=True)
     history = []
+    threshold = None
 
     while True:
         proc = _open_mic()
         try:
-            threshold = _calibrate(proc)
-            print(f"[companion] listening (threshold={threshold:.0f}) …", flush=True)
+            if threshold is None:
+                # calibrate once, while nothing is being spoken — recalibrating
+                # every turn would sample Claw's own (async) voice
+                threshold = _calibrate(proc)
+                print(f"[companion] listening (threshold={threshold:.0f}) …", flush=True)
             pcm = _record_turn(proc, threshold)
         finally:
             proc.terminate()
@@ -156,6 +220,8 @@ def run():
                 proc.kill()
 
         if pcm == b"":
+            if wake:
+                continue  # always-on: never end on idle
             tts.speak("I'll be here when you need me.", blocking=True)
             print("[companion] idle timeout — session ended.", flush=True)
             return
@@ -166,6 +232,17 @@ def run():
         text = stt.transcribe(wav)
         if not text:
             continue
+
+        force_lane = None
+        if wake:
+            gate = strip_wake(text)
+            if gate is None:
+                continue  # not addressed to Claw → drop silently (privacy gate)
+            text, force_agent = gate
+            force_lane = "agent" if force_agent else None
+            if not text:
+                tts.speak("Yes?")
+                continue
         print(f"🎙  {text}", flush=True)
 
         if _STOP_PHRASES.search(text):
@@ -173,14 +250,17 @@ def run():
             print("[companion] stop phrase — session ended.", flush=True)
             return
 
-        result = router.answer(text, history=history)
+        result = router.answer(text, history=history, lane=force_lane)
         reply = result.get("speak") or result.get("answer") or ""
         print(f"[{result.get('route')}] {reply}", flush=True)
         if result.get("note_path"):
             print(f"📝 {result['note_path']}", flush=True)
+        if result.get("job_id"):
+            print(f"🤖 agent job {result['job_id']} running in background", flush=True)
 
-        # half-duplex: speak with the mic torn down so we don't transcribe ourselves
-        tts.speak(reply, blocking=True)
+        # async speech: the next _record_turn starts immediately, so the user
+        # can talk over the reply and barge-in will cut it off
+        tts.speak(reply)
 
         history.append({"role": "user", "content": text})
         history.append({"role": "assistant", "content": result.get("answer") or reply})
@@ -188,4 +268,4 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    run(wake="--wake" in sys.argv)

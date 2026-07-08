@@ -5,6 +5,13 @@ The voice front-end talks to this:
   GET  /health            -> liveness
   POST /ask    {text}     -> text in, answer out (+ optional spoken reply)
   POST /listen <audio>    -> audio in -> STT -> answer -> spoken reply
+  GET  /jobs, /jobs/{id}  -> background agent job registry
+
+Response contract (the Electron side depends on these keys): /ask and /listen
+spread the router result, which may include lane extras —
+  "point":  {"x": int, "y": int}   guide lane; SCREEN POINTS, not pixels
+  "job_id": "<id>"                 agent lane; poll GET /jobs/{id}
+  "route":  "guide" | "agent" | "status" | ...
 
 Everything is grounded in personal context and persists research to Obsidian.
 """
@@ -15,9 +22,10 @@ import pathlib
 
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import config, router, stt, tts
+from . import config, jobs, router, stt, tts
 
 app = FastAPI(title="Claw Core")
 
@@ -106,6 +114,21 @@ async def listen(
                     os.unlink(p)
                 except OSError:
                     pass
+
+
+@app.get("/jobs")
+def list_jobs():
+    """All background agent jobs, newest first."""
+    return {"jobs": jobs.list_jobs()}
+
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str):
+    """One background agent job (status/result), 404 when unknown."""
+    j = jobs.get(job_id)
+    if j is None:
+        return JSONResponse({"error": f"unknown job: {job_id}"}, status_code=404)
+    return j
 
 
 @app.on_event("startup")
