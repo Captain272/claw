@@ -11,6 +11,7 @@ import { simplifyError } from './errorUtils'
 import { features } from './featureFlags'
 import { hasApiKey } from './keyStore'
 import { askClawAudio, CLAW_ENABLED } from './clawCore'
+import { sendBuddyState } from './buddy'
 
 type FlowType = 'dictation' | 'transform' | 'quote' | 'context' | 'instruction'
 
@@ -93,6 +94,28 @@ interface SessionState {
 }
 
 function sendToWidget(channel: string, ...args: unknown[]): void {
+  // Mirror the dictation lifecycle onto the cursor buddy — piggybacks on the
+  // existing widget notifications so the pipeline itself stays untouched.
+  // recording → listening, transcribing/processing → thinking, terminal → idle
+  // (output text rides along as the buddy's speech-bubble content).
+  switch (channel) {
+    case 'recording:start':
+      sendBuddyState('listening')
+      break
+    case 'recording:stop':
+      sendBuddyState('thinking')
+      break
+    case 'output:ready':
+    case 'output:fallback':
+      sendBuddyState('idle', typeof args[0] === 'string' ? args[0] : undefined)
+      break
+    case 'output:error':
+    case 'session:cancelled':
+    case 'session:too-short':
+      sendBuddyState('idle')
+      break
+  }
+
   const widget = getWidgetWindow()
   if (widget?.webContents) {
     widget.webContents.send(channel, ...args)

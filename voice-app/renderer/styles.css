@@ -113,6 +113,20 @@ body.widget-body {
   overflow: hidden;
 }
 
+/* Buddy + Overlay windows: fully transparent, click-through canvases */
+body.buddy-body,
+body.overlay-body {
+  background-color: transparent !important;
+  background: transparent !important;
+  overflow: hidden;
+}
+body.buddy-body,
+body.buddy-body #root,
+body.overlay-body,
+body.overlay-body #root {
+  height: 100vh;
+}
+
 /* Widget canvas: align widget to top-center so it can grow downward */
 body.widget-body,
 body.widget-body #root {
@@ -1238,4 +1252,296 @@ body.widget-body #root {
 }
 .qc-user-images svg {
   opacity: 0.5;
+}
+
+/* ══════════════════════════════════════════
+   BUDDY — cursor companion character
+
+   Window: electron/buddy.ts (260×190, click-through).
+   Character anchored bottom-left; speech bubble floats above it.
+   All motion is CSS so the buddy costs ~nothing while idle.
+══════════════════════════════════════════ */
+
+.buddy-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.buddy-char {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  width: 84px;
+  height: 84px;
+}
+
+.buddy-svg {
+  position: relative;
+  z-index: 2;
+  display: block;
+  animation: buddy-bob 3.2s ease-in-out infinite;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18));
+  transition: transform 0.25s ease, filter 0.3s ease, opacity 0.3s ease;
+}
+
+/* ─── Eyes: one variant visible per state ─── */
+.buddy-eyes-open  { display: block; }
+.buddy-eyes-happy { display: none; }
+.buddy-eyes-sleepy{ display: none; }
+
+.buddy-eyes-open {
+  animation: buddy-blink 5s ease-in-out infinite;
+  transform-origin: 48px 49px;
+  transition: transform 0.2s ease;
+}
+
+.buddy-mouth {
+  transform-origin: 48px 64.5px;
+  transition: transform 0.2s ease;
+}
+
+/* ─── Mic ring (listening) ─── */
+.buddy-ring {
+  position: absolute;
+  left: 50%;
+  top: 54%;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  border-radius: 50%;
+  border: 2px solid rgba(224, 48, 48, 0.55);
+  opacity: 0;
+  z-index: 1;
+}
+
+/* ─── Thinking dots ─── */
+.buddy-dots {
+  position: absolute;
+  left: 62px;
+  top: -12px;
+  display: none;
+  gap: 3px;
+  align-items: center;
+  z-index: 3;
+}
+.buddy-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(26, 23, 20, 0.65);
+  border: 1.5px solid rgba(240, 237, 228, 0.9);
+  animation: dot-bounce 1.2s ease-in-out infinite;
+}
+.buddy-dots span:nth-child(2) { animation-delay: 0.15s; }
+.buddy-dots span:nth-child(3) { animation-delay: 0.3s; }
+
+/* ─── Speech bubble ─── */
+.buddy-bubble {
+  position: absolute;
+  left: 14px;
+  bottom: 104px;
+  max-width: 228px;
+  padding: 7px 11px;
+  background: #0E0E10;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: var(--font-primary);
+  font-size: 11.5px;
+  line-height: 1.45;
+  pointer-events: none;
+  animation: fade-up-in 0.2s ease-out forwards;
+}
+.buddy-bubble-tail {
+  position: absolute;
+  left: 24px;
+  bottom: -5px;
+  width: 10px;
+  height: 10px;
+  background: #0E0E10;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  transform: rotate(45deg);
+}
+
+/* ─── Confetti (celebrating) ─── */
+.buddy-confetti {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  z-index: 0;
+}
+.buddy-confetti-piece {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
+  opacity: 0;
+  animation: buddy-confetti-burst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ─── Per-state overrides ─── */
+
+/* listening — lean forward, eyes wide, ring pulses */
+.buddy--listening .buddy-svg {
+  transform: rotate(-4deg) translateY(2px);
+  animation: buddy-lean 1.6s ease-in-out infinite;
+}
+.buddy--listening .buddy-eyes-open { transform: scale(1.28); animation: none; }
+.buddy--listening .buddy-ring { animation: buddy-ring-pulse 1.5s ease-out infinite; }
+
+/* thinking — eyes look up, dots appear */
+.buddy--thinking .buddy-eyes-open { transform: translateY(-4.5px); }
+.buddy--thinking .buddy-dots { display: flex; }
+.buddy--thinking .buddy-mouth { transform: scaleX(0.7) scaleY(0.55); }
+
+/* speaking — mouth talks, slight bounce */
+.buddy--speaking .buddy-svg { animation: buddy-bounce 0.55s ease-in-out infinite; }
+.buddy--speaking .buddy-mouth { animation: buddy-talk 0.28s ease-in-out infinite alternate; }
+
+/* celebrating — happy arc eyes, big grin, hop */
+.buddy--celebrating .buddy-eyes-open  { display: none; }
+.buddy--celebrating .buddy-eyes-happy { display: block; }
+.buddy--celebrating .buddy-svg { animation: buddy-hop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite; }
+.buddy--celebrating .buddy-mouth { transform: scaleX(1.5) scaleY(1.15); }
+
+/* error / offline — grey tint, sleepy eyes, flat mouth */
+.buddy--error .buddy-svg {
+  filter: grayscale(1) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18));
+  opacity: 0.75;
+  animation: buddy-bob 5s ease-in-out infinite;
+}
+.buddy--error .buddy-eyes-open   { display: none; }
+.buddy--error .buddy-eyes-sleepy { display: block; }
+.buddy--error .buddy-mouth { transform: scaleX(0.6) scaleY(0.4); }
+.buddy--error .buddy-cheeks { opacity: 0; }
+
+/* ─── Buddy keyframes ─── */
+@keyframes buddy-bob {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-4px); }
+}
+@keyframes buddy-lean {
+  0%, 100% { transform: rotate(-4deg) translateY(2px); }
+  50%      { transform: rotate(-4deg) translateY(0); }
+}
+@keyframes buddy-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95%           { transform: scaleY(0.08); }
+}
+@keyframes buddy-talk {
+  from { transform: scaleY(0.35) scaleX(1.15); }
+  to   { transform: scaleY(1.1); }
+}
+@keyframes buddy-bounce {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-3px) scale(1.015); }
+}
+@keyframes buddy-hop {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  30%      { transform: translateY(-9px) rotate(-3deg); }
+  60%      { transform: translateY(0) rotate(2deg); }
+}
+@keyframes buddy-ring-pulse {
+  0%   { transform: scale(0.85); opacity: 0.7; }
+  70%  { transform: scale(1.25); opacity: 0; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+@keyframes buddy-confetti-burst {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(0.6);
+  }
+  70% { opacity: 1; }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(1);
+  }
+}
+
+/* ══════════════════════════════════════════
+   TUTOR OVERLAY — highlight ring + caption
+
+   Window: electron/overlay.ts (full display, click-through).
+══════════════════════════════════════════ */
+
+.overlay-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  animation: fade-up-in 0.2s ease-out forwards;
+}
+.overlay-root--exit {
+  animation: none; /* release fade-up-in's fill lock so the transition can run */
+  opacity: 0;
+  transition: opacity 0.22s ease-in;
+}
+
+.overlay-target {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.overlay-ring {
+  position: absolute;
+  left: -32px;
+  top: -32px;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 3px solid rgba(224, 48, 48, 0.9);
+  box-shadow: 0 0 18px rgba(224, 48, 48, 0.45),
+              0 0 0 1px rgba(255, 255, 255, 0.35) inset;
+  animation: overlay-ring-pulse 1.4s ease-out infinite;
+}
+.overlay-ring--echo {
+  animation-delay: 0.45s;
+  border-color: rgba(224, 48, 48, 0.55);
+  box-shadow: none;
+}
+
+.overlay-dot {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(224, 48, 48, 0.95);
+  box-shadow: 0 0 8px rgba(224, 48, 48, 0.7);
+}
+
+.overlay-caption {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 320px;
+  padding: 7px 13px;
+  background: #0E0E10;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  color: rgba(255, 255, 255, 0.94);
+  font-family: var(--font-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: fade-up-in 0.25s ease-out 0.1s both;
+}
+
+@keyframes overlay-ring-pulse {
+  0%   { transform: scale(0.55); opacity: 1; }
+  75%  { transform: scale(1.5); opacity: 0; }
+  100% { transform: scale(1.5); opacity: 0; }
 }

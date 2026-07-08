@@ -121,9 +121,38 @@ export interface ElectronAPI {
   getServerConfig: () => Promise<ServerConfig>
   // Claw Core (brain) liveness — pushed from the main process every ~15s
   onClawHealth: (callback: (healthy: boolean) => void) => void
+  // Buddy — cursor companion character
+  buddy: {
+    onState: (callback: (payload: BuddyStatePayload) => void) => void
+    setState: (state: BuddyState, text?: string) => void
+    toggle: () => void
+  }
+  // Tutor overlay — highlight ring at a screen point
+  overlay: {
+    highlight: (opts: { x: number; y: number; label?: string }) => void
+    clear: () => void
+    onShow: (callback: (payload: { x: number; y: number; label?: string }) => void) => void
+    onHide: (callback: () => void) => void
+    ready: () => void
+  }
   // Feature flags
   getLocalModelsEnabled: () => Promise<boolean>
   removeAllListeners: (channel: string) => void
+}
+
+// ─── Buddy (cursor companion) ───
+
+export type BuddyState =
+  | 'idle'
+  | 'listening'
+  | 'thinking'
+  | 'speaking'
+  | 'celebrating'
+  | 'error'
+
+export interface BuddyStatePayload {
+  state: BuddyState
+  text?: string
 }
 
 export interface Session {

@@ -7,6 +7,11 @@ import Waveform from '../widget/Waveform'
 // the OS voice. Half-duplex: the mic ignores audio while Claw is thinking/speaking.
 
 const BRAIN = 'http://127.0.0.1:8848'
+const JOB_POLL_MS = 10_000
+
+// Terminal /jobs statuses (Claw Core job registry)
+const JOB_DONE = new Set(['done', 'completed', 'complete', 'finished', 'success', 'succeeded'])
+const JOB_FAILED = new Set(['error', 'failed', 'cancelled', 'canceled'])
 
 // VAD tuning (mirrors core/companion.py)
 const FRAME = 2048
@@ -45,6 +50,51 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
 
   const setS = (s: Status) => { statusRef.current = s; setStatus(s) }
 
+  // ─── Buddy state feed ───
+  // Mirror the companion loop into the cursor buddy character. The last reply
+  // rides along with 'speaking' so the buddy's speech bubble shows the answer.
+  const lastReplyRef = useRef<string>('')
+  useEffect(() => {
+    window.electronAPI?.buddy?.setState(status, status === 'speaking' ? lastReplyRef.current : undefined)
+  }, [status])
+
+  // ─── Agent job tracking ───
+  // When a /listen response routes to "agent" with a job_id, poll GET /jobs
+  // every 10s until that job reaches a terminal status, then make the buddy
+  // celebrate. Interval only runs while jobs are pending.
+  const pendingJobsRef = useRef<Set<string>>(new Set())
+  const jobPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const pollJobs = useCallback(async () => {
+    try {
+      const res = await fetch(`${BRAIN}/jobs`)
+      const data = await res.json()
+      for (const job of (data.jobs || []) as { id: string; query?: string; status?: string }[]) {
+        if (!pendingJobsRef.current.has(String(job.id))) continue
+        const st = (job.status || '').toLowerCase()
+        if (JOB_DONE.has(st)) {
+          pendingJobsRef.current.delete(String(job.id))
+          window.electronAPI?.buddy?.setState('celebrating', `Agent finished: ${job.query || 'your task'}`)
+        } else if (JOB_FAILED.has(st)) {
+          pendingJobsRef.current.delete(String(job.id)) // no celebration for failures
+        }
+      }
+    } catch { /* brain offline — keep polling; claw:health drives the buddy's error state */ }
+    if (pendingJobsRef.current.size === 0 && jobPollRef.current) {
+      clearInterval(jobPollRef.current)
+      jobPollRef.current = null
+    }
+  }, [])
+
+  const trackJob = useCallback((jobId: string) => {
+    pendingJobsRef.current.add(String(jobId))
+    if (!jobPollRef.current) jobPollRef.current = setInterval(pollJobs, JOB_POLL_MS)
+  }, [pollJobs])
+
+  useEffect(() => () => {
+    if (jobPollRef.current) clearInterval(jobPollRef.current)
+  }, [])
+
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [turns, status])
@@ -67,10 +117,28 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       const reply = (data.speak || data.answer || '').trim()
       if (!said) { setS('listening'); return }   // heard noise, not speech
       setTurns((t) => [...t, { role: 'user', text: said }])
+
+      // Guide lane: a "point" is SCREEN coords of a UI target — draw the tutor
+      // highlight ring there, captioned with the first step of the answer.
+      if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
+        window.electronAPI?.overlay?.highlight({
+          x: data.point.x,
+          y: data.point.y,
+          label: firstStepLabel(data.answer || reply)
+        })
+      }
+
+      // Agent lane: remember the job id and poll /jobs until it completes,
+      // then the buddy celebrates.
+      if (data.route === 'agent' && data.job_id) {
+        trackJob(String(data.job_id))
+      }
+
       if (reply) {
         setTurns((t) => [...t, { role: 'claw', text: reply, route: data.route }])
         historyRef.current.push({ role: 'user', content: said })
         historyRef.current.push({ role: 'assistant', content: data.answer || reply })
+        lastReplyRef.current = reply   // buddy speech bubble text
         speak(reply)
       } else {
         setS('listening')
@@ -79,7 +147,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
       setS('listening')
     }
-  }, [])
+  }, [trackJob])
 
   const speak = useCallback((text: string) => {
     setS('speaking')
@@ -277,6 +345,23 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
 }
 
 // ── helpers ──
+
+/** First words of the answer's step 1 — used as the overlay highlight caption.
+ *  Prefers a line that looks like a first step ("1. …", "Step 1: …"); falls
+ *  back to the first sentence. Truncated to keep the caption one line. */
+function firstStepLabel(answer: string, max = 60): string | undefined {
+  if (!answer) return undefined
+  const lines = answer.split('\n').map((l) => l.trim()).filter(Boolean)
+  let step = lines.find((l) => /^(step\s*1\b|1[.):])/i.test(l))
+  if (step) {
+    step = step.replace(/^(step\s*1\s*[:.)-]?\s*|1\s*[.):]\s*)/i, '')
+  } else {
+    step = (lines[0] || '').split(/(?<=[.!?])\s+/)[0]
+  }
+  step = step.trim()
+  if (!step) return undefined
+  return step.length > max ? `${step.slice(0, max - 1)}…` : step
+}
 
 function encodeWav(frames: Float32Array[], srcRate: number, outRate = 16000): Blob {
   // concat

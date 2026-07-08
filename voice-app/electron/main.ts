@@ -27,6 +27,8 @@ import { initErrorLogger, broadcastError } from './errorLogger'
 import { setApiKey, clearApiKey, hasApiKey, getMaskedKey } from './keyStore'
 import { validateApiKey } from './groq'
 import { setupAutoUpdater, quitAndInstall } from './autoUpdater'
+import { initBuddy, stopBuddy } from './buddy'
+import { initOverlay, destroyOverlay } from './overlay'
 import {
   createMainWindow,
   createWidgetWindow,
@@ -756,6 +758,13 @@ app.whenReady().then(() => {
   restoreSettings()
   createMainWindow()
   createWidgetWindow()
+  // Buddy (cursor companion): registers 'buddy:set-state'/'buddy:toggle' IPC
+  // and shows the window per the saved preference. Must run before createTray()
+  // so the tray's "Show buddy" checkbox reads the right state.
+  initBuddy()
+  // Tutor overlay: registers 'overlay:highlight'/'overlay:clear' IPC; the
+  // window itself is created lazily on the first highlight.
+  initOverlay()
   createTray()
 
   // Init error logger with main window reference (must be after createMainWindow)
@@ -844,6 +853,8 @@ app.on('before-quit', () => {
   fasterWhisperManager.stopServer()
   localLLMManager.stopServer()
   stopClawHealthPolling()
+  stopBuddy()
+  destroyOverlay()
   // Unregister any remaining global shortcuts
   globalShortcut.unregisterAll()
   closeDB()

@@ -2,6 +2,7 @@ import { Tray, Menu, nativeImage, NativeImage, app } from 'electron'
 import path from 'path'
 import { existsSync } from 'fs'
 import { showMainWindow } from './windowManager'
+import { isBuddyEnabled, setBuddyEnabled, onBuddyEnabledChanged } from './buddy'
 
 let tray: Tray | null = null
 let animTimer: ReturnType<typeof setInterval> | null = null
@@ -130,14 +131,24 @@ export function createTray(): void {
   tray = new Tray(idleIcon)
   tray.setToolTip('Claw')
 
-  const contextMenu = Menu.buildFromTemplate([
+  tray.setContextMenu(buildContextMenu())
+  // Keep the "Show buddy" checkbox in sync when the buddy is toggled over IPC.
+  onBuddyEnabledChanged(() => tray?.setContextMenu(buildContextMenu()))
+  tray.on('click', () => showMainWindow())
+}
+
+function buildContextMenu(): Menu {
+  return Menu.buildFromTemplate([
     { label: 'Open Claw', click: () => showMainWindow() },
+    {
+      label: 'Show buddy',
+      type: 'checkbox',
+      checked: isBuddyEnabled(),
+      click: (item) => setBuddyEnabled(item.checked)
+    },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])
-
-  tray.setContextMenu(contextMenu)
-  tray.on('click', () => showMainWindow())
 }
 
 /** Start pulsing animation on the tray icon */

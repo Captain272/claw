@@ -202,6 +202,42 @@ const electronAPI = {
     ipcRenderer.on('claw:health', (_event, healthy) => callback(healthy))
   },
 
+  // Buddy — cursor companion character. setState relays renderer→main→buddy
+  // window (Companion runs in the main window; the character lives in its own).
+  buddy: {
+    onState: (callback: (payload: { state: string; text?: string }) => void) => {
+      ipcRenderer.on('buddy:state', (_event, payload) => callback(payload))
+    },
+    setState: (state: string, text?: string) => {
+      ipcRenderer.send('buddy:set-state', state, text)
+    },
+    toggle: () => {
+      ipcRenderer.send('buddy:toggle')
+    }
+  },
+
+  // Tutor overlay — highlight a screen point (from /listen "point") with a
+  // pulsing ring + caption. Coordinates are SCREEN points; main picks the
+  // display and converts to window-local coords for onShow.
+  overlay: {
+    highlight: (opts: { x: number; y: number; label?: string }) => {
+      ipcRenderer.send('overlay:highlight', opts)
+    },
+    clear: () => {
+      ipcRenderer.send('overlay:clear')
+    },
+    onShow: (callback: (payload: { x: number; y: number; label?: string }) => void) => {
+      ipcRenderer.on('overlay:show', (_event, payload) => callback(payload))
+    },
+    onHide: (callback: () => void) => {
+      ipcRenderer.on('overlay:hide', () => callback())
+    },
+    // Overlay renderer mount signal — main gates the first 'overlay:show' on this.
+    ready: () => {
+      ipcRenderer.send('overlay:ready')
+    }
+  },
+
   // Feature flags
   getLocalModelsEnabled: (): Promise<boolean> => ipcRenderer.invoke('config:local-models-enabled'),
 
