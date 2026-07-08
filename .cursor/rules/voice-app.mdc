@@ -1,0 +1,37 @@
+---
+description: Conventions and verification for the Electron voice-app
+globs: voice-app/**
+alwaysApply: false
+---
+
+# voice-app (Electron) conventions
+
+## Architecture
+
+- Main process: `voice-app/electron/` (one concern per file — `buddy.ts`, `overlay.ts`,
+  `tray.ts`, `clawCore.ts`…). Renderer: `voice-app/renderer/` (React 19 + Tailwind 4).
+- All main↔renderer communication goes through IPC declared in `preload.ts`; never
+  enable nodeIntegration in a renderer.
+- The app talks to Claw Core at `http://127.0.0.1:8848` (`clawCore.ts`); brain
+  liveness is polled and surfaced as the offline pill / buddy `offline` state.
+- Buddy and overlay windows are transparent, click-through, always-on-top — changes
+  to them must preserve those window flags and multi-display clamping.
+
+## Verification (run before calling a change done)
+
+```bash
+cd voice-app
+npm run build
+npx tsc --noEmit -p tsconfig.node.json   # main process
+npx tsc --noEmit -p tsconfig.web.json    # renderer
+```
+
+Never edit `voice-app/node_modules/`, `dist/`, `build/`, or `release/`.
+
+## Principles (from CONTRIBUTING.md)
+
+- **Raw by default** — dictation output is the transcript, cleaned in code; the LLM
+  runs only for explicit instruction flows.
+- **Local & private** — no servers, accounts, or telemetry; keys stay in the Keychain.
+- **Invisible until needed** — HUD/buddy stay quiet and out of the way.
+- Keep diffs small and scoped; match existing style.

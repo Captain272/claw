@@ -1,0 +1,23 @@
+---
+description: How the AI agent should work in this repo
+alwaysApply: true
+---
+
+# Working style
+
+- **Read before you edit.** Open the file (and its callers) before changing it.
+  `core/router.py`'s docstrings and `config.yaml`'s comments explain most design
+  decisions — check them before re-deriving or contradicting them.
+- **Minimal diffs.** Fix what was asked; no drive-by refactors, renames, or style
+  sweeps. Don't add abstractions, feature flags, or error handling for scenarios
+  that can't happen.
+- **Verify, then report.** After a change, run the relevant check (curl smoke test
+  for `core/`, build + tsc for `voice-app/`) and state the actual result. If it
+  fails, fix it before finishing — don't hand back broken code.
+- **Keep docs in sync.** If a change alters behavior described in `README.md`,
+  `SETUP.md`, or `config.yaml` comments, update them in the same change. Flip the
+  matching checkbox in `docs/TASKS.md` when completing a milestone task.
+- **Don't touch:** `RETIRED/`, `.env`, `voice-app/node_modules|dist|build|release`,
+  `.venv`.
+- **Commits** follow the existing style: short scope-prefixed subject lines
+  (e.g. `voice-app: …`, `Core: …`, `docs: …`). Only commit when asked.

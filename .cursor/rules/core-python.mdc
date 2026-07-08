@@ -1,0 +1,44 @@
+---
+description: Conventions and contracts for the Claw Core Python backend
+globs: core/**/*.py
+alwaysApply: false
+---
+
+# Claw Core conventions
+
+## Lane contract
+
+Every lane handler in `core/router.py` returns a dict with at least:
+`{route, answer, speak, note_path}` (+ lane extras like `job_id`, `point`, `sources`).
+- `answer` = full text; `speak` = short speech-friendly summary for TTS.
+- Keep this shape when adding lanes; `core/server.py` and the Electron app depend on it.
+
+## Latency philosophy (the core design rule)
+
+- The conversational path must stay fast (~1–3s). The slow OpenClaw/claude-cli agent
+  backend (60–300s) is ONLY for background jobs (`core/jobs.py`) — never put it on the
+  voice Q&A path.
+- New lanes are classified by trigger phrases in `config.yaml`, checked in priority
+  order in `classify()`. Trigger order matters (see comments there) — when adding
+  triggers, verify a phrase doesn't get captured by an earlier lane first.
+
+## Graceful degradation (never break the assistant)
+
+- Every external dependency (LLM providers, Brave, supermemory, vision) must fail
+  soft: fall back down the chain or to a simpler lane, and return a spoken error
+  message rather than raising. Follow the existing `try/except → fallback` pattern.
+- The provider chain in `config.yaml` (`llm_chain`) is tried in order — a dead
+  provider must never take the assistant down.
+
+## Output style for LLM prompts
+
+- All replies are spoken aloud: prompts must ask for concise, speech-friendly text,
+  **no markdown headers**, and (for long lanes) a trailing `SUMMARY:` line that
+  `_split_summary()` extracts for TTS.
+
+## Style
+
+- Match the existing code: module-level functions, relative imports
+  (`from . import config, memory`), docstrings that explain the *why*, stdlib +
+  `requests` only. Obsidian vault (`core/memory.py`) is the canonical store;
+  supermemory is only a retrieval index with vault fallback.

@@ -1,0 +1,34 @@
+---
+description: What this repo is, its layout, and how to run and verify it
+alwaysApply: true
+---
+
+# Claw — project map
+
+This repo (dir name `job-radar` is historical) is **Claw**, a personal voice copilot
+for macOS. The old job scanner lives in `RETIRED/` — treat it as frozen; never modify
+or "fix" anything there.
+
+## Layout
+
+- `core/` — Python 3.12 FastAPI backend on loopback `:8848` (`/ask`, `/listen`, `/health`, `/jobs`).
+  Entry: `core/server.py`. Lane routing: `core/router.py`.
+- `voice-app/` — Electron front-end (electron-vite, React 19, Tailwind 4). Main process
+  in `voice-app/electron/`, UI in `voice-app/renderer/`.
+- `config.yaml` — single source of truth: vault path, provider chain, lane triggers,
+  wake words, ports. Never hardcode values that belong here; read via `core/config.py`.
+- `scripts/` — launchers (`claw.sh` start, `talk.sh` hold-to-talk, `wake.sh` always-on).
+- `docs/TASKS.md` — milestone tracker (M0–M8). When you complete a listed task, flip
+  its checkbox in the same change.
+- Secrets live in `.env` (gitignored) — never commit keys or print their values.
+
+## Run & verify
+
+- Python deps: `.venv` at repo root; always use `.venv/bin/python` / `.venv/bin/pip`.
+  New deps must be pinned in `requirements.txt`.
+- Start everything: `./scripts/claw.sh` (brings up OpenClaw gateway + Claw Core).
+- Smoke test without a mic:
+  `curl -s localhost:8848/ask -H 'content-type: application/json' -d '{"text":"..."}'`
+  and `curl localhost:8848/health`.
+- There is no Python test suite — verify core changes with the curl smoke tests above.
+- voice-app verification: see the voice-app rule.
