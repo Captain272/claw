@@ -17,8 +17,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] README: missing `numpy`/`pynput` deps; stale OpenRouter-key claim
 - [x] `claw.sh` reads `gateway_port` from config.yaml (single source of truth)
 - [x] `requirements.txt` with pinned deps
-- [x] Remove dead code: `openclaw.openrouter_key()` (voice-app `companion.ts` spawn path
-      still pending removal)
+- [x] Remove dead code: `openclaw.openrouter_key()`, `companion.ts` spawn path
 - [x] config.yaml honesty: `stt.engine`/`tts.engine` marked informational-only
 
 ## M1 — voice-app teardown & rebrand (finish old ROADMAP phases 1/6/7)
@@ -34,15 +33,16 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
       dmg layout, claw protocol; win target dropped)
 - [x] autoUpdater gated behind CLAW_AUTOUPDATE until a publish feed exists
 - [x] Brain liveness: clawHealthy() poll → `claw:health` IPC → offline pill in UI
-- [ ] Delete forked docs/index.html landing page (old project's GitHub Pages)
+- [x] Delete forked docs/index.html landing page (old project's GitHub Pages)
 
 ## M2 — Buddy: persistent visual presence
-- [ ] Transparent, click-through, always-on-top buddy window that follows the cursor
-- [ ] Expressive animated states: idle / listening / thinking / speaking /
-      celebrating / error (CSS/JS animation, no heavy assets)
-- [ ] State feed over IPC from companion + dictation pipelines
-- [ ] Speech bubble: live transcript + short answer next to the buddy
-- [ ] Tray + settings toggle, remember position offset, multi-display sanity
+- [x] Transparent, click-through, always-on-top buddy window that follows the cursor
+      (electron/buddy.ts, ~30fps eased follow, display-clamped)
+- [x] Expressive animated states: idle / listening / thinking / speaking /
+      celebrating / offline (renderer/buddy/Buddy.tsx — pure SVG/CSS)
+- [x] State feed over IPC (`buddy:state`) from Companion + dictation pipelines
+- [x] Speech bubble with answer text (truncated, auto-hide 6s)
+- [x] Tray "Show buddy" toggle, persisted preference, multi-display clamping
 
 ## M3 — Always-on voice + wake word
 - [x] Always-on listening loop with wake-word gate — `wake_words` / `agent_wake_words`
@@ -50,14 +50,14 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] Cheap gate: energy VAD → local parakeet STT → tolerant prefix match
 - [x] Barge-in: `tts.stop()` on VAD trip while speaking; stop phrases kept
 - [ ] Companion auto-start (login item / launchd) so Claw is just *there*
-- [ ] Mic-privacy indicator via buddy state (listening vs idle)
+- [x] Mic-privacy indicator via buddy state (listening vs idle)
 
 ## M4 — Screen vision, tutor mode & overlays
 - [x] Guide/tutor lane: `guide_triggers` → screenshot-grounded 3-6 step plan,
       first target located → `point {x,y}` in the response
 - [x] Step-by-step guidance: vision model plans steps against the live screenshot
-- [~] Visual overlays: highlight ring / caption at the returned point
-      (Electron overlay window — in progress)
+- [x] Visual overlays: highlight ring + caption at the returned point
+      (electron/overlay.ts + renderer/overlay/Overlay.tsx, auto-hide 8s)
 - [ ] Overlay renderer window (transparent, full-screen, click-through)
 - [ ] Rolling screen context while a conversation is active (not just one-shot)
 - [ ] Drag & drop a file onto the buddy → chat about it (PDF/text/image first)
@@ -67,7 +67,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] Job registry (core/jobs.py): id/status/result; `agent_status_triggers` lane;
       GET /jobs + /jobs/{id}
 - [x] Completion: macOS notification + spoken summary + vault note
-- [~] Buddy celebrates on completion (in progress with M2)
+- [x] Buddy celebrates on completion (Companion polls /jobs while pending)
 
 ## M6 — Memory: supermemory
 - [x] Memory backend abstraction (core/memory_backend.py): `vault` | `supermemory`

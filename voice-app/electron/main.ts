@@ -10,7 +10,6 @@ import { app, BrowserWindow, ipcMain, globalShortcut, shell, systemPreferences }
 import { readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { keyboardManager, KeyboardEvent } from './keyboard'
-import { stopCompanion } from './companion'
 import { startBackend, stopBackend } from './backend'
 import { sessionManager, cleanTranscript } from './sessionManager'
 import { whisperManager } from './whisper'
@@ -846,7 +845,6 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
-  stopCompanion()
   stopBackend()
   keyboardManager.stop()
   whisperManager.stopServer()
