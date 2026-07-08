@@ -1,7 +1,7 @@
 {
-  "name": "unmute",
+  "name": "claw",
   "version": "1.3.6",
-  "description": "Voice-first text manipulation desktop app",
+  "description": "Claw — voice AI companion for macOS",
   "main": "./dist/electron/main.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -18,86 +18,6 @@
     "postinstall": "electron-builder install-app-deps",
     "predist": "npm run compile:native",
     "dist": "electron-vite build && electron-builder --mac"
-  },
-  "build": {
-    "appId": "com.hamhey.claw",
-    "productName": "Claw",
-    "copyright": "Copyright © 2026 Hamhey",
-    "artifactName": "${productName}-${version}-${arch}.${ext}",
-    "directories": {
-      "output": "release",
-      "buildResources": "build"
-    },
-    "files": [
-      "dist/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "resources/bin",
-        "to": "bin"
-      },
-      {
-        "from": "resources/lib",
-        "to": "lib"
-      },
-      {
-        "from": "resources/faster-whisper",
-        "to": "faster-whisper"
-      },
-      {
-        "from": "resources/icon.icns",
-        "to": "icon.icns"
-      },
-      {
-        "from": "resources/menubar-icon.png",
-        "to": "menubar-icon.png"
-      }
-    ],
-    "asar": true,
-    "asarUnpack": [
-      "**/*.node",
-      "node_modules/ffmpeg-static/**"
-    ],
-    "mac": {
-      "category": "public.app-category.productivity",
-      "icon": "resources/icon.icns",
-      "target": [
-        {
-          "target": "dir",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "hardenedRuntime": false,
-      "gatekeeperAssess": false,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
-      "notarize": false,
-      "extendInfo": {
-        "NSMicrophoneUsageDescription": "Claw listens to your voice to transcribe and answer.",
-        "NSAppleEventsUsageDescription": "Claw pastes its answers at your cursor.",
-        "NSScreenCaptureUsageDescription": "Claw looks at your screen when you ask about what's on it.",
-        "LSUIElement": true
-      },
-      "identity": null
-    },
-    "dmg": {
-      "title": "${productName} ${version}",
-      "contents": [
-        {
-          "x": 140,
-          "y": 220
-        },
-        {
-          "x": 400,
-          "y": 220,
-          "type": "link",
-          "path": "/Applications"
-        }
-      ]
-    }
   },
   "dependencies": {
     "better-sqlite3": "^12.6.2",

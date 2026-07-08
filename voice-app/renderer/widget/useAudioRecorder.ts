@@ -365,18 +365,6 @@ export function useAudioRecorder(): UseAudioRecorderReturn {
     // Fixed max recording duration (no quota in local/BYO-key mode)
     setMaxDurationSeconds(Math.round(DEFAULT_MAX_DURATION_MS / 1000))
 
-    // Sarvam has a 30s limit — force chunked mode and cap hard chunk at 28s
-    try {
-      const sttProvider = await window.electronAPI.getSTTProvider()
-      if (sttProvider === 'sarvam' && frozenModeRef.current === 'dictation') {
-        chunkedModeEnabledRef.current = true
-        hardChunkCapMsRef.current = Math.min(hardChunkCapMsRef.current, 28_000)
-        console.log(`[audio] Sarvam detected — forced chunked mode, hardCap=${hardChunkCapMsRef.current}ms`)
-      }
-    } catch {
-      // Ignore — not critical
-    }
-
     console.log('[audio] Starting NEW recording, mode:', frozenModeRef.current)
 
     const constraints: MediaStreamConstraints = {

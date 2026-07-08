@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { app } from 'electron'
 import path from 'path'
+import fs from 'fs'
 
 let db: Database.Database
 
@@ -19,7 +20,21 @@ export interface DBSession {
 }
 
 export function initDB(): void {
-  const dbPath = path.join(app.getPath('userData'), 'unmute.db')
+  const dbPath = path.join(app.getPath('userData'), 'claw.db')
+  // One-time migration: the app used to be called "unmute" — rename the old
+  // DB file (and its WAL/SHM sidecars) so existing history carries over.
+  const legacyPath = path.join(app.getPath('userData'), 'unmute.db')
+  if (!fs.existsSync(dbPath) && fs.existsSync(legacyPath)) {
+    try {
+      fs.renameSync(legacyPath, dbPath)
+      for (const ext of ['-wal', '-shm']) {
+        if (fs.existsSync(legacyPath + ext)) fs.renameSync(legacyPath + ext, dbPath + ext)
+      }
+      console.log('[db] Migrated legacy unmute.db → claw.db')
+    } catch (err) {
+      console.warn('[db] Legacy DB migration failed, starting fresh:', err instanceof Error ? err.message : err)
+    }
+  }
   db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
 

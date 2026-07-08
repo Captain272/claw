@@ -2,7 +2,7 @@ export default function Privacy() {
   return (
     <div className="max-w-lg">
       <h2 className="font-display text-[22px] font-bold text-ink tracking-tight mb-1">Privacy</h2>
-      <p className="text-[14px] font-semibold text-ink-60 mb-6">Local-first. No unmute account, no unmute server.</p>
+      <p className="text-[14px] font-semibold text-ink-60 mb-6">Local-first. No Claw account, no Claw server.</p>
 
       {/* Dictation */}
       <div className="mb-4 p-4 rounded-2xl border border-border bg-surface-2">
@@ -33,7 +33,7 @@ export default function Privacy() {
           <h3 className="text-[13px] font-bold text-ink">No accounts. No tracking. Open source.</h3>
         </div>
         <p className="text-[12px] text-ink-35 leading-relaxed">
-          unmute has no sign-up, no analytics, and no telemetry. We never see your audio or transcripts. The full source is public, so you can verify all of this yourself.
+          Claw has no sign-up, no analytics, and no telemetry. We never see your audio or transcripts. The full source is public, so you can verify all of this yourself.
         </p>
       </div>
     </div>

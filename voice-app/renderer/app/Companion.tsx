@@ -24,6 +24,9 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
   const [turns, setTurns] = useState<Turn[]>([])
   const [error, setError] = useState<string | null>(null)
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
+  // Brain (Claw Core) liveness — pushed from the main process every ~15s.
+  // null = not reported yet (don't flash "offline" before the first poll).
+  const [brainOnline, setBrainOnline] = useState<boolean | null>(null)
 
   const statusRef = useRef<Status>('idle')
   const streamRef = useRef<MediaStream | null>(null)
@@ -45,6 +48,11 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [turns, status])
+
+  useEffect(() => {
+    window.electronAPI?.onClawHealth?.((healthy) => setBrainOnline(healthy))
+    return () => window.electronAPI?.removeAllListeners?.('claw:health')
+  }, [])
 
   const sendTurn = useCallback(async (wav: Blob) => {
     setS('thinking')
@@ -198,8 +206,20 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
 
   return (
     <div className="flex flex-col h-full">
-      <h1 className="font-display text-[22px] font-extrabold text-ink mb-1">Companion</h1>
-      <p className="text-[12px] text-ink-60 mb-5">Hands-free conversation — start once, then just talk.</p>
+      <div className="flex items-center gap-2.5 mb-1">
+        <h1 className="font-display text-[22px] font-extrabold text-ink">Companion</h1>
+        {brainOnline === false && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-ink-07 border border-border">
+            <span className="w-[6px] h-[6px] rounded-full bg-red-500" />
+            <span className="text-[10px] font-semibold text-ink-60 uppercase tracking-wide">brain offline</span>
+          </span>
+        )}
+      </div>
+      <p className="text-[12px] text-ink-60 mb-5">
+        {brainOnline === false
+          ? 'Claw Core isn’t running — start it to talk. The mic still works, but replies won’t.'
+          : 'Hands-free conversation — start once, then just talk.'}
+      </p>
 
       {/* transcript */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto rounded-xl bg-surface-2 border border-border p-4 mb-4 min-h-[220px] space-y-3">

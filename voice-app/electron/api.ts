@@ -1,8 +1,6 @@
 // ─── API layer (direct Groq, no proxy) ───
 // Historically these functions called Cloudflare Workers that hid the API key.
-// unmute is now fully local + bring-your-own-key, so they call Groq directly
-// via groq.ts. Signatures are preserved so sessionManager/main need minimal change.
-// The `authToken` parameter is vestigial (kept to avoid churn) and ignored.
+// Claw is fully local + bring-your-own-key, so they call Groq directly via groq.ts.
 
 import { groqTranscribe, groqChat, NoApiKeyError, type ChatMessage as GroqMessage } from './groq'
 import { assembleTransformMessages } from './prompts'
@@ -82,15 +80,6 @@ async function transcribeWithFallback(
 
 // ─── Config types (kept for compatibility; now sourced locally) ───
 
-export interface QuotaInfo {
-  used_pct: number
-  remaining_budget: number
-  max_recording_seconds: number
-  plan: string
-  resets_at: string
-  capped: boolean
-}
-
 export interface ServerConfig {
   version: number
   transform: { timeout_ms: number }
@@ -104,8 +93,6 @@ export interface ServerConfig {
     vad_poll_interval_ms: number
   }
   junk_detection: { max_length: number; pattern: string }
-  devFeatures?: { localModels: boolean }
-  quota?: QuotaInfo
 }
 
 const LOCAL_CONFIG: ServerConfig = {
@@ -119,16 +106,6 @@ const LOCAL_CONFIG: ServerConfig = {
 /** Returns the local config. No network. */
 export function getCachedConfig(): ServerConfig {
   return LOCAL_CONFIG
-}
-
-/** No-op in local mode — kept so existing callers compile. */
-export async function fetchServerConfig(_authToken?: string): Promise<ServerConfig> {
-  return LOCAL_CONFIG
-}
-
-/** Config is static locally, never stale. */
-export function isConfigStale(): boolean {
-  return false
 }
 
 // ─── Result types ───
@@ -146,17 +123,6 @@ export interface PipelineResult {
   usedFallback: boolean
   fallbackReason: string | null
   skippedLLM: boolean
-  quota?: QuotaInfo | null
-}
-
-/** Retained for type compatibility — quota no longer exists locally, so never thrown. */
-export class QuotaExceededError extends Error {
-  quota: QuotaInfo | null
-  constructor(message: string, quota: QuotaInfo | null) {
-    super(message)
-    this.name = 'QuotaExceededError'
-    this.quota = quota
-  }
 }
 
 // ─── Internal helpers ───
@@ -246,9 +212,7 @@ function classifyChatFailure(err: unknown): 'no_key' | 'offline' | 'llm_error' {
 
 export async function pipelineTranscribe(
   audioBuffer: Buffer,
-  _authToken: string | null,
   options: {
-    sttProvider?: string
     sttEndpoint?: string
     sttLanguage?: string
     inputLanguage?: string
@@ -263,7 +227,6 @@ export async function pipelineTranscribe(
 /** Parallel transcription (hi) + translation (en) of the same audio. */
 export async function pipelineDualTranscribe(
   audioBuffer: Buffer,
-  _authToken: string | null,
   signal?: AbortSignal,
 ): Promise<{ transcription: string; translation: string }> {
   const [transcription, translation] = await Promise.all([
@@ -277,10 +240,8 @@ export async function pipelineDualTranscribe(
 
 export async function pipelineProcess(
   audioBuffer: Buffer,
-  _authToken: string | null,
   flowType: 'dictation' | 'transform' | 'quote' | 'context' | 'instruction' = 'dictation',
   options: {
-    sttProvider?: string
     chunked?: boolean
     context?: string | null
     instruction?: string | null
@@ -309,7 +270,7 @@ export async function pipelineProcess(
   if (flowType === 'dictation' && isJunkTranscript(transcript)) {
     return {
       output: '', transcript, instructionTranscript: instruction,
-      usedFallback: false, fallbackReason: null, skippedLLM: true, quota: null,
+      usedFallback: false, fallbackReason: null, skippedLLM: true,
     }
   }
 
@@ -326,7 +287,6 @@ export async function pipelineProcess(
     usedFallback: result.usedFallback,
     fallbackReason: result.fallbackReason,
     skippedLLM: false,
-    quota: null,
   }
 }
 
@@ -334,14 +294,12 @@ export async function pipelineProcess(
 
 export async function pipelineTransform(
   transcript: string,
-  _authToken: string | null,
   flowType: 'dictation' | 'transform' | 'quote' | 'context' | 'instruction' = 'dictation',
   options: {
     chunked?: boolean
     context?: string | null
     instruction?: string | null
     inputLanguage?: string
-    sttProvider?: string
   } = {},
   signal?: AbortSignal,
 ): Promise<TransformResult> {

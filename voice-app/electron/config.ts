@@ -1,7 +1,7 @@
 // ─── Local configuration (no server) ───
-// Single source of truth for unmute's Groq endpoints, models, and tunables.
+// Single source of truth for Claw's Groq endpoints, models, and tunables.
 // Previously served by the Cloudflare config worker; now hardcoded locally
-// since unmute is a fully local, bring-your-own-key app.
+// since Claw is a fully local, bring-your-own-key app.
 
 // ─── Groq endpoints ───
 export const GROQ = {
@@ -20,7 +20,7 @@ export const GROQ = {
 } as const
 
 // ─── Groq pricing (for the local usage/cost estimate) ───
-// Groq's API does not report dollars per request, so unmute estimates spend
+// Groq's API does not report dollars per request, so Claw estimates spend
 // locally: it multiplies the exact usage each response reports (audio seconds
 // for Whisper, token counts for the LLM) by the rates below.
 //

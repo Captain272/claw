@@ -61,9 +61,6 @@ const electronAPI = {
   sendAudioDiscarded: (mode: 'dictation' | 'instruction', sessionId?: string) => {
     ipcRenderer.send('audio:discarded', mode, sessionId)
   },
-  sendQuotaBlocked: () => {
-    ipcRenderer.send('quota:blocked')
-  },
 
   // Groq usage (local estimated cost)
   getUsage: (): Promise<UsageSummary> => ipcRenderer.invoke('usage:get'),
@@ -77,15 +74,8 @@ const electronAPI = {
     ipcRenderer.send('groq-key:clear')
   },
 
-  // Auth
-  sendAuthToken: (token: string) => {
-    ipcRenderer.send('auth:token', token)
-  },
   openExternal: (url: string) => {
     ipcRenderer.send('open-external', url)
-  },
-  onAuthCallback: (callback: (url: string) => void) => {
-    ipcRenderer.on('auth:callback', (_event, url) => callback(url))
   },
 
   // Permissions (macOS)
@@ -128,7 +118,7 @@ const electronAPI = {
   getLLMProvider: (): Promise<string> => ipcRenderer.invoke('settings:get-llm-provider'),
 
   // STT Settings
-  setSTTProvider: (provider: 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'dual-whisper') => {
+  setSTTProvider: (provider: 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper') => {
     ipcRenderer.send('settings:stt-provider', provider)
   },
   getSTTProvider: (): Promise<string> => ipcRenderer.invoke('settings:get-stt-provider'),
@@ -142,8 +132,6 @@ const electronAPI = {
     ipcRenderer.send('settings:stt-language', language)
   },
   getSTTLanguage: (): Promise<string> => ipcRenderer.invoke('settings:get-stt-language'),
-
-  // Backend is always Cloudflare — no toggle needed
 
   // Whisper model management
   getWhisperModelStatus: (): Promise<boolean> => ipcRenderer.invoke('whisper:model-status'),
@@ -209,10 +197,9 @@ const electronAPI = {
   // Server config
   getServerConfig: (): Promise<Record<string, unknown>> => ipcRenderer.invoke('config:get'),
 
-  // Quota
-  getQuota: (): Promise<Record<string, unknown> | null> => ipcRenderer.invoke('quota:get'),
-  onQuotaUpdated: (callback: (quota: Record<string, unknown>) => void) => {
-    ipcRenderer.on('quota:updated', (_event, quota) => callback(quota))
+  // Claw Core (brain) liveness — pushed from the main process every ~15s
+  onClawHealth: (callback: (healthy: boolean) => void) => {
+    ipcRenderer.on('claw:health', (_event, healthy) => callback(healthy))
   },
 
   // Feature flags

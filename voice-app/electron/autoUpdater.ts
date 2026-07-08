@@ -1,8 +1,8 @@
 // ─── Auto-update wiring ───
-// Checks GitHub Releases of the repo configured in package.json `build.publish`
-// for a newer version, silently downloads it in the background, and installs
-// on next quit. Hardened-runtime + notarization on the existing build means
-// macOS Squirrel will accept the update without prompting the user.
+// Checks the release feed configured in electron-builder.yml `publish` for a
+// newer version, silently downloads it in the background, and installs on
+// next quit. NOTE: no publish feed is configured today, so the startup check
+// is gated behind CLAW_AUTOUPDATE=1 (see setupAutoUpdater).
 //
 // All failures are logged and swallowed — auto-update is best-effort and must
 // never crash or block the running app.
@@ -39,6 +39,14 @@ export function setupAutoUpdater(): void {
   // app-update.yml manifest, which only exists in builds.
   if (!app.isPackaged) {
     console.log('[updater] dev mode — auto-update disabled')
+    return
+  }
+
+  // No `publish` feed is configured in electron-builder.yml, so update checks
+  // can never succeed. Keep the machinery gated behind an explicit env flag
+  // until a feed exists, instead of silently erroring on every launch.
+  if (process.env.CLAW_AUTOUPDATE !== '1') {
+    console.log('[updater] auto-update disabled: no publish feed configured (set CLAW_AUTOUPDATE=1 to force)')
     return
   }
 

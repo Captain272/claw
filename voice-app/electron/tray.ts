@@ -128,10 +128,10 @@ export function createTray(): void {
   instructionFrames = generateUPulseFrames()
 
   tray = new Tray(idleIcon)
-  tray.setToolTip('unmute')
+  tray.setToolTip('Claw')
 
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'Open unmute', click: () => showMainWindow() },
+    { label: 'Open Claw', click: () => showMainWindow() },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() }
   ])

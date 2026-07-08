@@ -16,12 +16,13 @@ import { sessionManager, cleanTranscript } from './sessionManager'
 import { whisperManager } from './whisper'
 import { fasterWhisperManager } from './fasterWhisper'
 import { localLLMManager } from './localLLM'
-import { initDB, saveSession, getSessions, getSession, updateSessionResult, clearAllSessions, closeDB } from './db'
+import { initDB, saveSession, getSessions, getSession, updateSessionResult, closeDB } from './db'
 import { getUsageSummary, resetUsage } from './usageTracker'
-import { getAudioFilePath, loadAudioFile, clearAllAudioFiles } from './audio'
-import { pipelineTranscribe, fetchServerConfig, isConfigStale, getCachedConfig, type QuotaInfo } from './api'
+import { getAudioFilePath, loadAudioFile } from './audio'
+import { pipelineTranscribe, getCachedConfig } from './api'
 import { createTray } from './tray'
-import { features, updateFeaturesFromConfig } from './featureFlags'
+import { features } from './featureFlags'
+import { clawHealthy } from './clawCore'
 import { initErrorLogger, broadcastError } from './errorLogger'
 import { setApiKey, clearApiKey, hasApiKey, getMaskedKey } from './keyStore'
 import { validateApiKey } from './groq'
@@ -57,7 +58,7 @@ function saveSetting(key: string, value: unknown): void {
 function restoreSettings(): void {
   const settings = loadSettings()
   if (typeof settings.llmProvider === 'string') {
-    // Normalize legacy provider values (groq, cerebras, etc.) → 'cloud'
+    // Normalize legacy provider values → 'cloud'
     let normalized = settings.llmProvider === 'local-llm' ? 'local-llm' as const : 'cloud' as const
     if (!features.localModels && normalized === 'local-llm') {
       console.log('[main] features.localModels=false — normalizing LLM provider local-llm → cloud')
@@ -67,7 +68,7 @@ function restoreSettings(): void {
     sessionManager.setLLMProvider(normalized)
     console.log('[main] Restored LLM provider from settings:', settings.llmProvider, '→', normalized)
   }
-  if (settings.sttProvider === 'cloud' || settings.sttProvider === 'local' || settings.sttProvider === 'faster-whisper' || settings.sttProvider === 'cartesia' || settings.sttProvider === 'sarvam' || settings.sttProvider === 'dual-whisper') {
+  if (settings.sttProvider === 'cloud' || settings.sttProvider === 'local' || settings.sttProvider === 'faster-whisper' || settings.sttProvider === 'dual-whisper') {
     let sttValue = settings.sttProvider
     // 'local' is user-selectable always (whisper.cpp ships with the app).
     // 'faster-whisper' still requires the dev flag (needs Python setup).
@@ -76,10 +77,9 @@ function restoreSettings(): void {
       sttValue = 'cloud'
       saveSetting('sttProvider', 'cloud')
     }
-    sessionManager.setSTTProvider(sttValue as 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper')
+    sessionManager.setSTTProvider(sttValue as 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper')
     console.log('[main] Restored STT provider from settings:', settings.sttProvider, '→', sttValue)
   }
-  // Backend is always Cloudflare — no toggle needed
   // Pipeline is always on (default true in sessionManager)
   // Restore widget position
   if (settings.widgetPosition === 'center' || settings.widgetPosition === 'right') {
@@ -118,50 +118,36 @@ function restoreSettings(): void {
   }
 }
 
-// Developer access flag — set after server-side whitelist verification
-let isDevVerified = false
+// ─── Claw Core (brain) liveness polling ───
+// Polls clawHealthy() and pushes the result to all windows over 'claw:health'
+// so the UI can show a "brain offline" state instead of a failed-fetch toast.
+const CLAW_HEALTH_POLL_MS = 15_000
+let clawHealthInterval: ReturnType<typeof setInterval> | null = null
+let lastClawHealthy: boolean | null = null
 
-// Background config refresh interval
-let configRefreshInterval: ReturnType<typeof setInterval> | null = null
-
-/** Fetch server config using the stored auth token, update sessionManager. Non-blocking. */
-async function refreshServerConfig(): Promise<void> {
-  const authToken = sessionManager.getAuthToken()
-  if (!authToken) return
-
-  try {
-    const config = await fetchServerConfig(authToken)
-    updateFeaturesFromConfig(config)
-    sessionManager.setServerConfig(config)
-
-    // Broadcast quota update to renderer if quota data is present
-    if (config.quota) {
-      try {
-        const wins = BrowserWindow.getAllWindows()
-        for (const win of wins) {
-          win.webContents.send('quota:updated', config.quota)
-        }
-      } catch { /* ignore broadcast errors */ }
-    }
-  } catch (err) {
-    console.warn('[main] Config refresh failed:', err instanceof Error ? err.message : err)
+async function pollClawHealth(): Promise<void> {
+  const healthy = await clawHealthy()
+  if (healthy !== lastClawHealthy) {
+    console.log('[main] Claw Core health:', healthy ? 'online' : 'offline')
   }
-}
-
-/** Start the background config refresh loop (every 5 minutes). */
-function startConfigRefresh(): void {
-  if (configRefreshInterval) return
-  configRefreshInterval = setInterval(() => {
-    if (isConfigStale()) {
-      refreshServerConfig()
+  lastClawHealthy = healthy
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('claw:health', healthy)
     }
-  }, 60_000) // Check every 60s, only fetch if stale (5-min TTL)
+  } catch { /* ignore broadcast errors */ }
 }
 
-function stopConfigRefresh(): void {
-  if (configRefreshInterval) {
-    clearInterval(configRefreshInterval)
-    configRefreshInterval = null
+function startClawHealthPolling(): void {
+  if (clawHealthInterval) return
+  pollClawHealth()
+  clawHealthInterval = setInterval(pollClawHealth, CLAW_HEALTH_POLL_MS)
+}
+
+function stopClawHealthPolling(): void {
+  if (clawHealthInterval) {
+    clearInterval(clawHealthInterval)
+    clawHealthInterval = null
   }
 }
 
@@ -196,29 +182,22 @@ async function retrySessionFromAudio(sessionId: string): Promise<void> {
     if (!hasApiKey() && !whisperManager.isAvailable()) {
       throw new Error('Add a Groq key in Settings, or wait for the on-device model to finish downloading.')
     }
-    const authToken = sessionManager.getAuthToken()
 
     // 5. Transcribe audio using current STT provider
     const sttProvider = sessionManager.getSTTProvider()
-    const backendProvider = sessionManager.getBackendProvider()
-    const llmProvider = sessionManager.getLLMProvider()
 
-    console.log('[retry] Transcribing audio, STT:', sttProvider, 'backend:', backendProvider)
+    console.log('[retry] Transcribing audio, STT:', sttProvider)
 
     let transcript: string
     const useFasterWhisper = features.localModels && sttProvider === 'faster-whisper' && fasterWhisperManager.isReady()
     const useLocalWhisper = features.localModels && sttProvider === 'local' && whisperManager.isModelReady() && whisperManager.isBinaryReady()
-    const useCartesia = sttProvider === 'cartesia'
-    const useSarvam = sttProvider === 'sarvam'
 
     if (useFasterWhisper) {
       transcript = await fasterWhisperManager.transcribe(audioBuffer)
     } else if (useLocalWhisper) {
       transcript = await whisperManager.transcribe(audioBuffer)
     } else {
-      const cloudProvider = useSarvam ? 'sarvam' as const : useCartesia ? 'cartesia' as const : 'groq' as const
-      transcript = await pipelineTranscribe(audioBuffer, authToken, {
-        sttProvider: cloudProvider,
+      transcript = await pipelineTranscribe(audioBuffer, {
         sttEndpoint: sessionManager.getSTTEndpoint(),
         sttLanguage: sessionManager.getEffectiveSTTLanguage(),
         inputLanguage: sessionManager.getInputLanguage(),
@@ -392,11 +371,6 @@ function setupIPC(): void {
     sessionManager.discardSession(sessionId)
   })
 
-  ipcMain.on('quota:blocked', () => {
-    console.log('[main] Recording blocked — daily quota exhausted')
-    sessionManager.quotaBlocked()
-  })
-
   ipcMain.on('audio:ready', (_event, buffer: ArrayBuffer, duration: number, mode: 'dictation' | 'instruction', sessionId?: string) => {
     console.log('[main] Audio received, mode:', mode, 'duration:', duration, 'bytes:', buffer.byteLength)
     sessionManager.receiveAudio(Buffer.from(buffer), duration, mode, sessionId)
@@ -415,25 +389,6 @@ function setupIPC(): void {
   ipcMain.on('session:retry', (_event, sessionId: string) => {
     console.log('[main] Retry session:', sessionId)
     retrySessionFromAudio(sessionId)
-  })
-
-  ipcMain.on('auth:token', (_event, token: string) => {
-    sessionManager.setAuthToken(token)
-    saveSetting('authToken', token)
-
-    // Reset dev access on token change (will be re-verified by renderer)
-    isDevVerified = false
-
-    // On sign-out (empty token): clear all local session data
-    if (!token) {
-      console.log('[main] Sign-out detected — clearing local session data')
-      clearAllSessions()
-      clearAllAudioFiles()
-    }
-
-    // Fetch server config on login (non-blocking)
-    refreshServerConfig()
-    startConfigRefresh()
   })
 
   // ─── Groq API key (BYO-key) ───
@@ -463,13 +418,7 @@ function setupIPC(): void {
     return getCachedConfig()
   })
 
-  // Quota — renderer can read cached quota
-  ipcMain.handle('quota:get', (): QuotaInfo | null => {
-    return getCachedConfig().quota || null
-  })
-
   ipcMain.on('settings:llm-provider', (_event, provider: string) => {
-    if (!isDevVerified) return  // Developer-only setting
     if (!features.localModels && provider === 'local-llm') return
     console.log('[main] LLM provider changed to:', provider)
     if (provider === 'cloud' || provider === 'local-llm') {
@@ -495,10 +444,9 @@ function setupIPC(): void {
 
   // STT provider settings
   ipcMain.on('settings:stt-provider', (_event, provider: string) => {
-    if (!isDevVerified) return  // Developer-only setting
-    if (!features.localModels && (provider === 'local' || provider === 'faster-whisper')) return
+    if (!features.localModels && provider === 'faster-whisper') return
     console.log('[main] STT provider changed to:', provider)
-    if (provider === 'cloud' || provider === 'local' || provider === 'faster-whisper' || provider === 'cartesia' || provider === 'sarvam' || provider === 'dual-whisper') {
+    if (provider === 'cloud' || provider === 'local' || provider === 'faster-whisper' || provider === 'dual-whisper') {
       sessionManager.setSTTProvider(provider)
       saveSetting('sttProvider', provider)
 
@@ -517,9 +465,8 @@ function setupIPC(): void {
     return sessionManager.getSTTProvider()
   })
 
-  // STT Endpoint (dev-only): transcriptions vs translations
+  // STT Endpoint (dev setting): transcriptions vs translations
   ipcMain.on('settings:stt-endpoint', (_event, endpoint: string) => {
-    if (!isDevVerified) return
     console.log('[main] STT endpoint changed to:', endpoint)
     if (endpoint === 'transcriptions' || endpoint === 'translations') {
       sessionManager.setSTTEndpoint(endpoint)
@@ -531,9 +478,8 @@ function setupIPC(): void {
     return sessionManager.getSTTEndpoint()
   })
 
-  // STT Language (dev-only): auto, en, hi, gu, ar
+  // STT Language (dev setting): auto, en, hi, gu, ar
   ipcMain.on('settings:stt-language', (_event, language: string) => {
-    if (!isDevVerified) return
     console.log('[main] STT language changed to:', language)
     if (['auto', 'en', 'hi', 'gu', 'ar'].includes(language)) {
       sessionManager.setSTTLanguage(language)
@@ -544,8 +490,6 @@ function setupIPC(): void {
   ipcMain.handle('settings:get-stt-language', () => {
     return sessionManager.getSTTLanguage()
   })
-
-  // Backend is always Cloudflare, pipeline always on — no toggles needed
 
   // Whisper model management
   ipcMain.handle('whisper:model-status', () => {
@@ -695,7 +639,6 @@ function setupIPC(): void {
 
   // Chunked transcription setting
   ipcMain.on('settings:chunked-transcription', (_event, enabled: boolean) => {
-    if (!isDevVerified) return  // Developer-only setting
     console.log('[main] Chunked transcription changed to:', enabled)
     saveSetting('chunkedTranscription', enabled)
   })
@@ -704,9 +647,8 @@ function setupIPC(): void {
     return loadSettings().chunkedTranscription !== false // default true (chunked on)
   })
 
-  // Chunk min duration override (dev-only, in ms; 0 = use server default)
+  // Chunk min duration override (dev setting, in ms; 0 = use default)
   ipcMain.on('settings:chunk-min-duration', (_event, ms: number) => {
-    if (!isDevVerified) return
     console.log('[main] Chunk min duration changed to:', ms)
     saveSetting('chunkMinDuration', ms)
   })
@@ -729,7 +671,7 @@ function setupIPC(): void {
     return getUsageSummary()
   })
 
-  // ─── Auth / External Links ───
+  // ─── External Links ───
   ipcMain.on('open-external', (_event, url: string) => {
     if (url.startsWith('http://') || url.startsWith('https://')) {
       shell.openExternal(url)
@@ -764,7 +706,7 @@ function setupIPC(): void {
   })
 
   // Keyboard settings — used to point users at "Press 🌐 / Fn key to: Do
-  // Nothing", which frees the Fn key for unmute. The new System Settings URL
+  // Nothing", which frees the Fn key for Claw. The new System Settings URL
   // works on macOS 13+; the legacy preferences URL is the fallback.
   ipcMain.on('permissions:open-keyboard-settings', () => {
     shell.openExternal('x-apple.systempreferences:com.apple.Keyboard-Settings.extension').catch(() => {
@@ -795,17 +737,15 @@ function setupIPC(): void {
 
 }
 
-// ─── Deep Link Protocol (unmute://) ───
-// Register for OAuth callback: unmute://auth/callback#access_token=...
-app.setAsDefaultProtocolClient('unmute')
+// ─── Deep Link Protocol (claw://) ───
+app.setAsDefaultProtocolClient('claw')
 
-// macOS: handle deep link when app is already running
+// macOS: handle deep link when app is already running — just surface the app.
 app.on('open-url', (event, url) => {
   event.preventDefault()
-  console.log('[main] Deep link received:', url.substring(0, 60) + '...')
+  console.log('[main] Deep link received:', url.substring(0, 60))
   const mainWin = getMainWindow()
   if (mainWin) {
-    mainWin.webContents.send('auth:callback', url)
     mainWin.show()
     mainWin.focus()
   }
@@ -828,6 +768,9 @@ app.whenReady().then(() => {
   // Boot the Python brain so Claw is one app (no separate ./scripts/claw.sh).
   startBackend().then((ok) => console.log('[main] backend ready:', ok))
     .catch((e) => console.error('[main] backend start failed:', e instanceof Error ? e.message : e))
+
+  // Poll brain liveness and push it to the UI (Companion "brain offline" state).
+  startClawHealthPolling()
 
   // Setup keyboard AFTER IPC so that a key listener crash doesn't block IPC registration
   try {
@@ -900,7 +843,7 @@ app.on('before-quit', () => {
   whisperManager.stopServer()
   fasterWhisperManager.stopServer()
   localLLMManager.stopServer()
-  stopConfigRefresh()
+  stopClawHealthPolling()
   // Unregister any remaining global shortcuts
   globalShortcut.unregisterAll()
   closeDB()

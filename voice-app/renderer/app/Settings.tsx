@@ -226,7 +226,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
       <div className="bg-surface-2 border border-border rounded-2xl overflow-hidden mb-3 shadow-sm">
         <PermissionRow
           title="Microphone"
-          description="So unmute can hear what you say. Required."
+          description="So Claw can hear what you say. Required."
           granted={micGranted}
           statusText={micGranted ? 'Granted' : micStatus === 'denied' || micStatus === 'restricted' ? 'Denied' : 'Not granted'}
           primary={!micGranted ? { label: 'Grant', onClick: handleGrantMic } : null}
@@ -234,7 +234,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
         />
         <PermissionRow
           title="Accessibility"
-          description="Lets unmute detect your shortcut keys and paste at the cursor. Required."
+          description="Lets Claw detect your shortcut keys and paste at the cursor. Required."
           granted={accessibilityGranted}
           statusText={accessibilityGranted ? 'Granted' : 'Not granted'}
           primary={!accessibilityGranted ? { label: 'Grant', onClick: handleGrantAccessibility } : null}
@@ -252,7 +252,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
                 <span className="text-[10px] font-bold uppercase tracking-wider text-ink-35">Recommended</span>
               </div>
               <p className="text-[12px] text-ink-60 leading-relaxed mt-1.5">
-                By default macOS uses the <span className="font-mono text-ink">Fn</span> key to show emoji or trigger Apple's own Dictation. To use it for unmute, open Keyboard Settings and set <span className="font-semibold text-ink">"Press 🌐 key to"</span> → <span className="font-semibold text-ink">"Do Nothing"</span>.
+                By default macOS uses the <span className="font-mono text-ink">Fn</span> key to show emoji or trigger Apple's own Dictation. To use it for Claw, open Keyboard Settings and set <span className="font-semibold text-ink">"Press 🌐 key to"</span> → <span className="font-semibold text-ink">"Do Nothing"</span>.
               </p>
               <div className="mt-3">
                 <button
@@ -279,7 +279,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
                 </span>
               </div>
               <p className="text-[12px] text-ink-60 leading-relaxed mt-1.5">
-                Lets unmute transcribe on-device when you're offline or want full privacy. Optional — Groq cloud works without this.
+                Lets Claw transcribe on-device when you're offline or want full privacy. Optional — Groq cloud works without this.
               </p>
               {!whisperModelReady && (
                 <div className="mt-3 flex items-center gap-3">
@@ -322,7 +322,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
             </div>
           ) : (
             <p className="text-[12px] text-ink-60 mb-3">
-              unmute uses your own Groq key — it stays on this Mac, encrypted in the Keychain.
+              Claw uses your own Groq key — it stays on this Mac, encrypted in the Keychain.
             </p>
           )}
 
@@ -558,7 +558,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
         <SettingRow label="Auto-punctuation" description="Add punctuation automatically">
           <Toggle checked={autoPunctuation} onChange={setAutoPunctuation} />
         </SettingRow>
-        <SettingRow label="Launch at login" description="Start Unmute when you log in">
+        <SettingRow label="Launch at login" description="Start Claw when you log in">
           <Toggle checked={launchAtLogin} onChange={setLaunchAtLogin} />
         </SettingRow>
       </div>
@@ -584,7 +584,8 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
         <SettingRow label="Replay onboarding" description="Walk through the welcome and setup steps again">
           <button
             onClick={() => {
-              localStorage.removeItem('unmute_onboarding_complete')
+              localStorage.removeItem('claw_onboarding_complete')
+              localStorage.removeItem('unmute_onboarding_complete') // legacy key
               location.reload()
             }}
             className="px-4 py-2 rounded-full border border-border text-[12px] font-semibold text-ink-60 hover:bg-cream-mid hover:border-border-md transition-all duration-200"

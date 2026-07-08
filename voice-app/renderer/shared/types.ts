@@ -18,9 +18,6 @@ export interface ServerConfig {
     max_length: number
     pattern: string
   }
-  devFeatures?: {
-    localModels: boolean
-  }
 }
 
 /** Estimated cost plus the raw units behind it, for one time window. */
@@ -58,16 +55,13 @@ export interface ElectronAPI {
   onSessionTooShort: (callback: () => void) => void
   onEngineNotice: (callback: (reason: string) => void) => void
   sendAudioDiscarded: (mode: 'dictation' | 'instruction', sessionId?: string) => void
-  sendQuotaBlocked: () => void
   getUsage: () => Promise<UsageSummary>
   resetUsage: () => Promise<UsageSummary>
   getGroqKeyStatus: () => Promise<{ hasKey: boolean; masked: string | null }>
   setGroqKey: (key: string) => Promise<{ success: boolean; masked?: string | null; error?: string }>
   testGroqKey: (key: string) => Promise<{ ok: boolean; error?: string }>
   clearGroqKey: () => void
-  sendAuthToken: (token: string) => void
   openExternal: (url: string) => void
-  onAuthCallback: (callback: (url: string) => void) => void
   // Permissions (macOS)
   getMicPermissionStatus: () => Promise<string>
   requestMicPermission: () => Promise<boolean>
@@ -79,18 +73,19 @@ export interface ElectronAPI {
   restartToUpdate: () => void
   // Widget mount signal
   widgetReady: () => void
+  // Companion — global hotkey toggles the in-window hands-free conversation
+  onCompanionToggle: (callback: () => void) => void
   getAccessibilityStatus: () => Promise<boolean>
   requestAccessibility: () => Promise<boolean>
   setLLMProvider: (provider: 'cloud' | 'local-llm') => void
   getLLMProvider: () => Promise<string>
-  setSTTProvider: (provider: 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper') => void
+  setSTTProvider: (provider: 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper') => void
   getSTTProvider: () => Promise<string>
   // STT Endpoint & Language (dev-only)
   setSTTEndpoint: (endpoint: 'transcriptions' | 'translations') => void
   getSTTEndpoint: () => Promise<string>
   setSTTLanguage: (language: 'auto' | 'en' | 'hi' | 'gu' | 'ar') => void
   getSTTLanguage: () => Promise<string>
-  // Backend is always Cloudflare — no toggle needed
   getWhisperModelStatus: () => Promise<boolean>
   getWhisperBinaryStatus: () => Promise<boolean>
   downloadWhisperModel: () => Promise<{ success: boolean; error?: string }>
@@ -124,6 +119,8 @@ export interface ElectronAPI {
   getActivationMode: () => Promise<string>
   // Server config
   getServerConfig: () => Promise<ServerConfig>
+  // Claw Core (brain) liveness — pushed from the main process every ~15s
+  onClawHealth: (callback: (healthy: boolean) => void) => void
   // Feature flags
   getLocalModelsEnabled: () => Promise<boolean>
   removeAllListeners: (channel: string) => void

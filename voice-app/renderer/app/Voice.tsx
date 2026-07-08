@@ -16,7 +16,7 @@ export default function Voice({ dictationKey }: VoiceProps) {
       <div className="bg-ink rounded-2xl p-6 mb-5 shadow-lg relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(255,255,255,0.04)_0%,transparent_50%)] pointer-events-none" />
         <p className="text-[13px] text-white/65 leading-relaxed relative">
-          Unmute works through <strong className="text-white font-bold">two physical keys</strong> on your keyboard.
+          Claw works through <strong className="text-white font-bold">two physical keys</strong> on your keyboard.
           Everything flows from there — dictation, instructions, and chaining.
           No switching apps, no clicking buttons. Just keys.
         </p>
@@ -54,7 +54,7 @@ export default function Voice({ dictationKey }: VoiceProps) {
         title="AI Instruction"
         subtitle="Tell the AI what to do — with or without selected text"
         trigger={<KeyBadge variant="red">Caps Lock</KeyBadge>}
-        description={<>Instead of transcribing your voice, Unmute treats your speech as an instruction to an AI. This is incredibly powerful when combined with text selection — select text first, then speak your command.</>}
+        description={<>Instead of transcribing your voice, Claw treats your speech as an instruction to an AI. This is incredibly powerful when combined with text selection — select text first, then speak your command.</>}
         steps={[
           'Select the text you want to work with (or leave nothing selected for a fresh generation)',
           <><strong>Tap Caps Lock</strong> — the pill switches to instruction mode (red)</>,

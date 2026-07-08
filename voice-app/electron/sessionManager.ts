@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import { pipelineTranscribe, pipelineDualTranscribe, pipelineProcess, pipelineTransform, localTransformText, getCachedConfig, QuotaExceededError, type ServerConfig, type TransformResult, type PipelineResult } from './api'
+import { pipelineTranscribe, pipelineDualTranscribe, pipelineProcess, pipelineTransform, localTransformText, getCachedConfig } from './api'
 import { whisperManager } from './whisper'
 import { fasterWhisperManager } from './fasterWhisper'
 import { captureSelectedText, injectOutput, copyToClipboard } from './clipboard'
@@ -101,16 +101,13 @@ function sendToWidget(channel: string, ...args: unknown[]): void {
 
 class SessionManager {
   private currentSession: SessionState | null = null
-  private authToken: string | null = null
   private outputMode: 'paste' | 'clipboard' = 'paste'
   private llmProvider: 'cloud' | 'local-llm' = 'cloud'
-  private sttProvider: 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper' = 'cloud'
-  private backendProvider: 'supabase' | 'cloudflare' = 'cloudflare'
+  private sttProvider: 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper' = 'cloud'
   private usePipeline = true  // Combined STT+LLM pipeline worker (default: on)
   private sttEndpoint: 'transcriptions' | 'translations' = 'transcriptions'  // Dev-only: Whisper endpoint
   private sttLanguage: string = 'en'  // Dev-only: Whisper language hint
   private inputLanguage: 'en' | 'hinglish' = 'en'  // User-facing input language setting
-  private serverConfig: ServerConfig | null = null
 
   // Processing lock — prevents new sessions during API calls
   private isProcessing = false
@@ -185,26 +182,6 @@ class SessionManager {
       : 'Formatting needs a Groq key — pasted raw'
   }
 
-  getAuthToken(): string | null {
-    return this.authToken
-  }
-
-  setAuthToken(token: string): void {
-    if (this.authToken !== token) {
-      console.log('[session] Auth token updated, length:', token?.length, 'prefix:', token?.substring(0, 20) + '...')
-    }
-    this.authToken = token
-  }
-
-  setServerConfig(config: ServerConfig): void {
-    console.log('[session] Server config updated, version:', config.version)
-    this.serverConfig = config
-  }
-
-  getServerConfig(): ServerConfig | null {
-    return this.serverConfig
-  }
-
   setOutputMode(mode: 'paste' | 'clipboard'): void {
     this.outputMode = mode
   }
@@ -220,7 +197,7 @@ class SessionManager {
     return this.llmProvider
   }
 
-  setSTTProvider(provider: 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper'): void {
+  setSTTProvider(provider: 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper'): void {
     // 'local' (whisper.cpp) is user-selectable always — binary + model ship with the app.
     // 'faster-whisper' still requires the dev feature flag (needs separate Python setup).
     const effective = (!features.localModels && provider === 'faster-whisper') ? 'cloud' : provider
@@ -228,7 +205,7 @@ class SessionManager {
     this.sttProvider = effective
   }
 
-  getSTTProvider(): 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper' {
+  getSTTProvider(): 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper' {
     return this.sttProvider
   }
 
@@ -276,26 +253,12 @@ class SessionManager {
   }
 
   /**
-   * Compute the effective STT provider, accounting for dev overrides and input language.
-   * Priority: dev sttProvider override > inputLanguage-based auto-routing > default 'cloud'
+   * Compute the effective STT provider, accounting for dev overrides.
+   * Non-English input is handled via the language hint (getEffectiveSTTLanguage).
    */
-  getEffectiveSTTProvider(): 'cloud' | 'local' | 'faster-whisper' | 'cartesia' | 'sarvam' | 'dual-whisper' {
-    // Dev override: if explicitly set to non-cloud, use that
-    if (this.sttProvider !== 'cloud') return this.sttProvider
-    // Auto-route: non-English input → Sarvam (auto-detects all 22 Indian languages)
-    if (this.inputLanguage !== 'en') return 'sarvam'
-    return 'cloud'
+  getEffectiveSTTProvider(): 'cloud' | 'local' | 'faster-whisper' | 'dual-whisper' {
+    return this.sttProvider
   }
-
-  setBackendProvider(provider: 'supabase' | 'cloudflare'): void {
-    console.log('[session] Backend provider set to:', provider)
-    this.backendProvider = provider
-  }
-
-  getBackendProvider(): 'supabase' | 'cloudflare' {
-    return this.backendProvider
-  }
-
 
   setPipeline(enabled: boolean): void {
     console.log('[session] Pipeline mode set to:', enabled)
@@ -321,7 +284,6 @@ class SessionManager {
     console.log('║  SESSION START                           ║')
     console.log('╚══════════════════════════════════════════╝')
     console.log('[session] Mode:', mode)
-    console.log('[session] Has auth token:', !!this.authToken)
 
     // Clear any pending undo state and cancel old auto-hide timers
     this.clearUndoState()
@@ -520,8 +482,6 @@ class SessionManager {
     const effectiveSTT = this.getEffectiveSTTProvider()
     const useLocalWhisper = effectiveSTT === 'local' && whisperManager.isModelReady() && whisperManager.isBinaryReady()
     const useFasterWhisper = features.localModels && effectiveSTT === 'faster-whisper' && fasterWhisperManager.isReady()
-    const useCartesia = effectiveSTT === 'cartesia'
-    const useSarvam = effectiveSTT === 'sarvam'
     const useDualWhisper = effectiveSTT === 'dual-whisper'
 
     try {
@@ -530,7 +490,7 @@ class SessionManager {
       if (useDualWhisper) {
         // Dual whisper: parallel transcription + translation via worker
         if (!hasApiKey()) throw new Error('No Groq API key set. Add your key in Settings.')
-        const dualResult = await pipelineDualTranscribe(buffer, this.authToken)
+        const dualResult = await pipelineDualTranscribe(buffer)
         transcript = dualResult.transcription
 
         // Store translation alongside transcript
@@ -544,9 +504,7 @@ class SessionManager {
         transcript = await whisperManager.transcribe(buffer)
       } else {
         // pipelineTranscribe handles cloud→on-device fallback (and no-key→on-device)
-        const cloudProvider = useSarvam ? 'sarvam' as const : useCartesia ? 'cartesia' as const : 'groq' as const
-        transcript = await pipelineTranscribe(buffer, this.authToken, {
-          sttProvider: cloudProvider,
+        transcript = await pipelineTranscribe(buffer, {
           sttEndpoint: this.sttEndpoint,
           sttLanguage: this.getEffectiveSTTLanguage(),
           onFallback: (reason) => this.notifyEngineFallback(reason),
@@ -560,7 +518,7 @@ class SessionManager {
         chunk.completedAt = Date.now()
       }
 
-      const sttLabel = useDualWhisper ? 'dual-whisper' : useSarvam ? 'sarvam' : useCartesia ? 'cartesia' : useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
+      const sttLabel = useDualWhisper ? 'dual-whisper' : useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
       const preview = transcript.length > 80 ? transcript.substring(0, 80) + '...' : transcript
       console.log(`[session] ✅ Chunk ${chunkIndex} transcribed in ${elapsed}ms (${sttLabel}): "${preview}"`)
       if (useDualWhisper) {
@@ -702,7 +660,6 @@ class SessionManager {
     console.log('[session] Has instruction audio:', !!session.instructionAudio, session.instructionAudio ? `(${session.instructionAudio.byteLength} bytes)` : '')
     console.log('[session] Selected text:', session.selectedText ? `"${session.selectedText.substring(0, 80)}..."` : 'none')
     console.log('[session] Selected text role:', session.selectedTextRole)
-    console.log('[session] Auth token available:', !!this.authToken)
     session.status = 'processing'
     sendToWidget('recording:stop')
 
@@ -710,7 +667,7 @@ class SessionManager {
     // Using 'let' so the pipeline fallback can replace with a fresh controller/timeout
     let controller = new AbortController()
     this.abortController = controller
-    const config = this.serverConfig || getCachedConfig()
+    const config = getCachedConfig()
     const timeoutMs = config.transform.timeout_ms
     let apiTimeout = setTimeout(() => {
       console.log(`[session] API timeout (${timeoutMs}ms) — aborting`)
@@ -727,17 +684,14 @@ class SessionManager {
 
       // ═══════════════════════════════════════════════════════════════
       // PIPELINE FAST PATH: Combined STT + LLM in one request
-      // Conditions: pipeline enabled, cloudflare backend, cloud LLM, non-chunked, has dictation audio
+      // Conditions: pipeline enabled, cloud LLM, non-chunked, has dictation audio
       // ═══════════════════════════════════════════════════════════════
       const canUsePipeline = this.usePipeline
-        && this.backendProvider === 'cloudflare'
         && this.llmProvider !== 'local-llm'
         && !this.isChunkedSession
         && session.dictationAudio  // Need audio to send
 
       if (canUsePipeline) {
-        const effectiveSTT = this.getEffectiveSTTProvider()
-        const sttProvider = (effectiveSTT === 'dual-whisper' ? 'dual-whisper' : effectiveSTT === 'sarvam' ? 'sarvam' : effectiveSTT === 'cartesia' ? 'cartesia' : 'groq') as 'groq' | 'cartesia' | 'sarvam' | 'dual-whisper'
         // Raw-by-default: pure dictation never goes through the LLM.
         // Only flows with an explicit instruction (transform/context/instruction) use it.
         const skipLLM = session.flowType === 'dictation'
@@ -779,8 +733,7 @@ class SessionManager {
             if (!clawHandled) {
               transcript = await pipelineTranscribe(
                 session.dictationAudio!,
-                this.authToken,
-                { sttProvider, sttEndpoint: this.sttEndpoint, sttLanguage: this.getEffectiveSTTLanguage(), onFallback: (r) => this.notifyEngineFallback(r) },
+                { sttEndpoint: this.sttEndpoint, sttLanguage: this.getEffectiveSTTLanguage(), onFallback: (r) => this.notifyEngineFallback(r) },
                 controller.signal
               )
               session.dictationTranscript = transcript
@@ -840,10 +793,8 @@ class SessionManager {
 
           const pipelineResult = await pipelineProcess(
             session.dictationAudio!,
-            this.authToken,
             session.flowType as 'dictation' | 'transform' | 'quote' | 'context' | 'instruction',
             {
-              sttProvider,
               chunked: false,
               context: session.selectedText || null,
               instruction: session.instructionTranscript || null,
@@ -948,23 +899,6 @@ class SessionManager {
           return
 
         } catch (pipelineErr) {
-          // Quota exceeded — do NOT fall through, show error immediately
-          if (pipelineErr instanceof QuotaExceededError) {
-            console.log('[session] 🚫 Quota exceeded:', pipelineErr.message)
-            session.status = 'error'
-            session.errorMessage = pipelineErr.message
-            sendToWidget('output:error', "Today's limit reached. Resets at midnight.", session.sessionId)
-            this.scheduleAutoHide(4000)
-            clearTimeout(apiTimeout)
-            this.abortController = null
-            this.isProcessing = false
-            this.resetChunkState()
-            console.log('[session] 🔓 isProcessing = FALSE (quota exceeded)')
-            this.currentSession = null
-            this.onSessionEnded?.()
-            return
-          }
-
           // Pipeline failed — fall through to the old sequential path
           console.log('[session] ⚠️ Pipeline failed, falling back to sequential path:', pipelineErr instanceof Error ? pipelineErr.message : pipelineErr)
           broadcastError('pipeline', `Pipeline failed: ${pipelineErr instanceof Error ? pipelineErr.message : pipelineErr}`)
@@ -989,13 +923,11 @@ class SessionManager {
       // Used when: pipeline disabled, local STT, local LLM, chunked, or pipeline failed
       // ═══════════════════════════════════════════════════════════════
 
-      // Transcribe audio(s) — cloud (groq/cartesia/sarvam), local whisper.cpp, or faster-whisper
+      // Transcribe audio(s) — cloud (groq), local whisper.cpp, or faster-whisper
       const effectiveSTT = this.getEffectiveSTTProvider()
       const useLocalWhisper = effectiveSTT === 'local' && whisperManager.isModelReady() && whisperManager.isBinaryReady()
       const useFasterWhisper = features.localModels && effectiveSTT === 'faster-whisper' && fasterWhisperManager.isReady()
-      const useCartesia = effectiveSTT === 'cartesia'
-      const useSarvam = effectiveSTT === 'sarvam'
-      console.log('[session] STT provider:', this.sttProvider, '(effective:', effectiveSTT, ') | Using local whisper:', useLocalWhisper, '| Using faster-whisper:', useFasterWhisper, '| Using cartesia:', useCartesia, '| Using sarvam:', useSarvam)
+      console.log('[session] STT provider:', this.sttProvider, '(effective:', effectiveSTT, ') | Using local whisper:', useLocalWhisper, '| Using faster-whisper:', useFasterWhisper)
 
       let transcribeMs = 0
 
@@ -1066,16 +998,14 @@ class SessionManager {
         } else if (useLocalWhisper) {
           session.dictationTranscript = await whisperManager.transcribe(session.dictationAudio)
         } else {
-          const cloudProvider = useSarvam ? 'sarvam' as const : useCartesia ? 'cartesia' as const : 'groq' as const
-          session.dictationTranscript = await pipelineTranscribe(session.dictationAudio, this.authToken, {
-            sttProvider: cloudProvider,
+          session.dictationTranscript = await pipelineTranscribe(session.dictationAudio, {
             sttEndpoint: this.sttEndpoint,
             sttLanguage: this.getEffectiveSTTLanguage(),
             onFallback: (r) => this.notifyEngineFallback(r),
           }, controller.signal)
         }
         transcribeMs += Date.now() - t0
-        const sttLabel = useSarvam ? 'sarvam' : useCartesia ? 'cartesia' : useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
+        const sttLabel = useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
         console.log(`[session] ⏱ Dictation transcribe: ${Date.now() - t0}ms (${sttLabel})`)
         console.log('[session] Dictation transcript:', JSON.stringify(session.dictationTranscript))
       } else {
@@ -1090,15 +1020,13 @@ class SessionManager {
         } else if (useLocalWhisper) {
           session.instructionTranscript = await whisperManager.transcribe(session.instructionAudio)
         } else {
-          const cloudProvider = useSarvam ? 'sarvam' as const : useCartesia ? 'cartesia' as const : 'groq' as const
-          session.instructionTranscript = await pipelineTranscribe(session.instructionAudio, this.authToken, {
-            sttProvider: cloudProvider,
+          session.instructionTranscript = await pipelineTranscribe(session.instructionAudio, {
             sttEndpoint: this.sttEndpoint,
             sttLanguage: this.getEffectiveSTTLanguage(),
           }, controller.signal)
         }
         transcribeMs += Date.now() - t0
-        const sttLabel2 = useSarvam ? 'sarvam' : useCartesia ? 'cartesia' : useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
+        const sttLabel2 = useFasterWhisper ? 'faster-whisper' : useLocalWhisper ? 'local' : 'cloud'
         console.log(`[session] ⏱ Instruction transcribe: ${Date.now() - t0}ms (${sttLabel2})`)
         console.log('[session] Instruction transcript:', JSON.stringify(session.instructionTranscript))
       } else {
@@ -1138,7 +1066,7 @@ class SessionManager {
             break
 
           case 'context':
-            console.log('[session] Context flow — sending to LLM (provider:', this.llmProvider, ', backend:', this.backendProvider, ')')
+            console.log('[session] Context flow — sending to LLM (provider:', this.llmProvider, ')')
             try {
               if (this.llmProvider === 'local-llm') {
                 const localOutput = await localTransformText(
@@ -1162,7 +1090,6 @@ class SessionManager {
               } else {
                 const result = await pipelineTransform(
                   session.instructionTranscript || '',
-                  this.authToken,
                   'context',
                   { context: session.selectedText, instruction: session.instructionTranscript },
                   controller.signal
@@ -1181,7 +1108,7 @@ class SessionManager {
             break
 
           case 'transform':
-            console.log('[session] Transform flow — sending to LLM (provider:', this.llmProvider, ', backend:', this.backendProvider, ')')
+            console.log('[session] Transform flow — sending to LLM (provider:', this.llmProvider, ')')
             try {
               if (this.llmProvider === 'local-llm') {
                 const localOutput = await localTransformText(
@@ -1205,7 +1132,6 @@ class SessionManager {
               } else {
                 const result = await pipelineTransform(
                   session.dictationTranscript || '',
-                  this.authToken,
                   'transform',
                   {
                     context: session.selectedTextRole === 'context' ? session.selectedText : null,
@@ -1227,7 +1153,7 @@ class SessionManager {
             break
 
           case 'instruction':
-            console.log('[session] Instruction-only flow — sending to LLM (provider:', this.llmProvider, ', backend:', this.backendProvider, ')')
+            console.log('[session] Instruction-only flow — sending to LLM (provider:', this.llmProvider, ')')
             try {
               if (this.llmProvider === 'local-llm') {
                 const localOutput = await localTransformText(
@@ -1251,7 +1177,6 @@ class SessionManager {
                 // Send instruction transcript as the main transcript (pipeline expects non-empty transcript)
                 const result = await pipelineTransform(
                   session.instructionTranscript || '',
-                  this.authToken,
                   'instruction',
                   {},
                   controller.signal
@@ -1378,18 +1303,6 @@ class SessionManager {
     sendToWidget('session:too-short')
     this.scheduleAutoHide(1500)
 
-    this.onRecordingStopped?.()
-    this.onSessionEnded?.()
-  }
-
-  /** Recording blocked because daily quota is exhausted. Show error in HUD. */
-  quotaBlocked(): void {
-    console.log('[session] 🚫 Recording blocked — daily quota exhausted')
-    this.currentSession = null
-    this.resetChunkState()
-    setTrayIdle()
-    sendToWidget('output:error', "Daily limit reached. Resets at midnight.")
-    this.scheduleAutoHide(4000)
     this.onRecordingStopped?.()
     this.onSessionEnded?.()
   }

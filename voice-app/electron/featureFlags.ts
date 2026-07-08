@@ -9,15 +9,3 @@
 export const features = {
   localModels: false,
 }
-
-/**
- * Update feature flags from the server config response.
- * Called after every successful config fetch in refreshServerConfig().
- */
-export function updateFeaturesFromConfig(config: { devFeatures?: { localModels: boolean } }): void {
-  const prev = features.localModels
-  features.localModels = config.devFeatures?.localModels ?? false
-  if (features.localModels !== prev) {
-    console.log(`[features] localModels: ${prev} → ${features.localModels}`)
-  }
-}

@@ -1,5 +1,5 @@
 // ─── Direct Groq API client ───
-// unmute calls Groq directly from the main process using the user's own key
+// Claw calls Groq directly from the main process using the user's own key
 // (stored via keyStore). No proxy, no server. Keep-alive agents reuse TCP+TLS
 // connections to shave handshake latency off back-to-back requests.
 

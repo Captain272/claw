@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import unmuteLogo from '../assets/unmute-logo.png'
 import Companion from './Companion'
 import History from './History'
 import Voice from './Voice'
@@ -24,8 +23,17 @@ export default function App() {
       if (key === 'fn' || key === 'right-option') setDictationKey(key)
     }).catch(() => {})
 
-    // Onboarding gate — no sign-in in local BYO-key mode
-    const onboardingDone = localStorage.getItem('unmute_onboarding_complete')
+    // Onboarding gate — no sign-in in local BYO-key mode.
+    // Migrate the pre-rebrand key once so existing users don't re-onboard.
+    let onboardingDone = localStorage.getItem('claw_onboarding_complete')
+    if (!onboardingDone) {
+      const legacy = localStorage.getItem('unmute_onboarding_complete')
+      if (legacy) {
+        localStorage.setItem('claw_onboarding_complete', legacy)
+        localStorage.removeItem('unmute_onboarding_complete')
+        onboardingDone = legacy
+      }
+    }
     setView(onboardingDone ? 'main' : 'onboarding')
 
     // Listen for downloaded updates and surface a "Restart" banner.
@@ -39,7 +47,7 @@ export default function App() {
   }, [])
 
   function handleOnboardingComplete() {
-    localStorage.setItem('unmute_onboarding_complete', 'true')
+    localStorage.setItem('claw_onboarding_complete', 'true')
     setView('main')
   }
 

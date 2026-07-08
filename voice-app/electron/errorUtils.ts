@@ -5,9 +5,9 @@
 export function simplifyError(rawError: string): string {
   const lower = rawError.toLowerCase()
 
-  // Auth / token errors
+  // API-key / authorization errors (no accounts — BYO Groq key)
   if (lower.includes('not authenticated') || lower.includes('auth') || lower.includes('token') || lower.includes('unauthorized') || lower.includes('401')) {
-    return 'Session expired. Please sign in again.'
+    return 'API key rejected. Check your Groq key in Settings.'
   }
 
   // Rate limit / usage limit

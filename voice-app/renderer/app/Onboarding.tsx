@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react'
-import unmuteLogo from '../assets/unmute-logo.png'
 
 interface OnboardingProps {
   onComplete: () => void
@@ -185,9 +184,9 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
           <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3" />
         </svg>
       </div>
-      <h2 className="font-display text-2xl font-extrabold text-ink mb-2 tracking-tight">Add your Groq key</h2>
+      <h2 className="font-display text-2xl font-extrabold text-ink mb-2 tracking-tight">Optional: add a Groq key</h2>
       <p className="text-ink-60 text-[14px] mb-1 max-w-sm leading-relaxed">
-        Claw transcribes locally on your Mac — no cloud speech key needed.
+        Claw transcribes on your Mac when Claw Core or the on-device model is available. A Groq key is an optional cloud fallback that keeps dictation fast when they aren&apos;t — you can skip this and add one later in Settings.
       </p>
 
       {keySaved ? (
