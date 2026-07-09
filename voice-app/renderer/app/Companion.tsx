@@ -24,6 +24,35 @@ const ABS_FLOOR = 0.008          // RMS floor so dead-silent rooms still gate
 type Status = 'idle' | 'listening' | 'thinking' | 'speaking'
 type Turn = { role: 'user' | 'claw'; text: string; route?: string }
 
+// ─── Capability discovery (REVAMP §2.3) ───
+// One tappable example prompt per lane, shown above the mic bar. The variant
+// rotates with the conversation (turn count) so the chips stay fresh; tapping
+// a chip runs it through the normal text path (POST /ask).
+const CHIP_POOL: { lane: string; prompts: string[] }[] = [
+  { lane: 'screen', prompts: ["What's on my screen?", 'Summarize what I’m looking at'] },
+  { lane: 'point', prompts: ['Click the compose button', 'Click the search field'] },
+  { lane: 'capture', prompts: ['Remember that rent is due on the 1st', 'Remember that I parked on level 3'] },
+  { lane: 'agent', prompts: ['Claw agent, research local LLM runtimes', 'Claw agent, research standing desks under $400'] },
+  { lane: 'guide', prompts: ['Walk me through cropping a screenshot', 'Walk me through silencing notifications'] },
+  { lane: 'recall', prompts: ['What did I save about rent?', 'What do you remember about my projects?'] },
+]
+
+// First-success toasts: the first time each lane fires, teach an ADJACENT
+// capability via the buddy bubble + an in-window toast. Seen lanes persist
+// in localStorage so each tip shows exactly once, ever.
+const SEEN_LANES_KEY = 'claw_seen_lanes'
+const LANE_TIPS: Record<string, string> = {
+  fast: 'I can also see your screen — try “What’s on my screen?”',
+  screen: 'I can point and click too — try “Click the compose button.”',
+  point: 'I can walk you through anything — try “Walk me through…”',
+  guide: 'I can remember things for you — try “Remember that…”',
+  capture: 'Saved. Ask me later with “What did I save about…”',
+  recall: 'For bigger digs, say “Claw agent, research…” — I’ll work in the background.',
+  research: 'For long jobs, say “Claw agent, research…” — I’ll ping you when it’s done.',
+  agent: 'While I work on that, ask “What’s on my screen?” anytime.',
+  status: 'Try “Walk me through…” — I can guide you step by step.',
+}
+
 export default function Companion({ triggerSignal }: { triggerSignal?: number }) {
   const [status, setStatus] = useState<Status>('idle')
   const [turns, setTurns] = useState<Turn[]>([])
@@ -95,6 +124,31 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     if (jobPollRef.current) clearInterval(jobPollRef.current)
   }, [])
 
+  // ─── First-success lane toasts ───
+  const [toast, setToast] = useState<string | null>(null)
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const seenLanesRef = useRef<Set<string>>((() => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(SEEN_LANES_KEY) || '[]')) }
+    catch { return new Set<string>() }
+  })())
+
+  const noteLaneSuccess = useCallback((route?: string) => {
+    if (!route || seenLanesRef.current.has(route)) return
+    seenLanesRef.current.add(route)
+    try { localStorage.setItem(SEEN_LANES_KEY, JSON.stringify([...seenLanesRef.current])) } catch { /* ignore */ }
+    const tip = LANE_TIPS[route]
+    if (!tip) return
+    setToast(tip)
+    // The cursor buddy teaches it too — same state, just with bubble text.
+    window.electronAPI?.buddy?.setState(statusRef.current, tip)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 8_000)
+  }, [])
+
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+  }, [])
+
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [turns, status])
@@ -125,6 +179,11 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       fd.append('speak', 'false')   // renderer speaks via the OS voice
       fd.append('stream', 'true')   // NDJSON: transcript → delta* → final
       fd.append('history', JSON.stringify(historyRef.current.slice(-12)))
+      // Attach a screenshot so "what's on my screen?" reaches the vision lane.
+      // Best-effort: no image (e.g. screen-recording denied) just means the
+      // core answers from text, exactly as before.
+      const shot = await window.electronAPI?.captureScreen?.()
+      if (shot) fd.append('image', b64ToBlob(shot, 'image/png'), 'screen.png')
       // STT + a slow lane can take ~30s; a hung socket must not stick "Thinking…"
       const res = await fetch(`${BRAIN}/listen`, {
         method: 'POST', body: fd, signal: AbortSignal.timeout(120_000),
@@ -244,6 +303,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       historyRef.current.push({ role: 'user', content: said })
       historyRef.current.push({ role: 'assistant', content: data.answer || reply })
       lastReplyRef.current = reply   // buddy speech bubble text
+      noteLaneSuccess(data.route)    // first time this lane fired? teach an adjacent one
 
       if (streamed) {
         flushSentences(true)   // speak whatever trails the last sentence break
@@ -256,21 +316,71 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
       setS('listening')
     }
-  }, [trackJob])
+  }, [trackJob, noteLaneSuccess])
 
   const speak = useCallback((text: string) => {
+    // After speech: back to 'listening' if the mic session is live, else idle
+    // (chip-triggered text asks can run without a mic session).
+    const settle = () => setS(streamRef.current ? 'listening' : 'idle')
     setS('speaking')
     try {
       window.speechSynthesis.cancel()
       const u = new SpeechSynthesisUtterance(text)
       u.rate = 1.05
-      u.onend = () => setS('listening')
-      u.onerror = () => setS('listening')
+      u.onend = settle
+      u.onerror = settle
       window.speechSynthesis.speak(u)
     } catch {
-      setS('listening')
+      settle()
     }
   }, [])
+
+  // ─── Text path (capability chips) ───
+  // Same brain, same rendering + TTS — just typed instead of spoken. POSTs
+  // /ask {text, speak:false} (the renderer speaks with the OS voice, exactly
+  // like the audio path).
+  const sendText = useCallback(async (text: string) => {
+    if (statusRef.current === 'thinking' || statusRef.current === 'speaking') return
+    if (brainOnlineRef.current === false) {
+      setError('Claw Core is offline — replies will resume once it’s back.')
+      return
+    }
+    setError(null)
+    setTurns((t) => [...t, { role: 'user', text }])
+    setS('thinking')
+    try {
+      const res = await fetch(`${BRAIN}/ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, speak: false }),
+        signal: AbortSignal.timeout(120_000),
+      })
+      const data = await res.json()
+
+      // Same post-processing as the audio path: tutor highlight, agent jobs.
+      if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
+        window.electronAPI?.overlay?.highlight({
+          x: data.point.x,
+          y: data.point.y,
+          label: firstStepLabel(data.answer || data.speak || '')
+        })
+      }
+      if (data.route === 'agent' && data.job_id) trackJob(String(data.job_id))
+
+      const reply = (data.speak || data.answer || '').trim()
+      if (!reply) { setS(streamRef.current ? 'listening' : 'idle'); return }
+
+      setTurns((t) => [...t, { role: 'claw', text: reply, route: data.route }])
+      historyRef.current.push({ role: 'user', content: text })
+      historyRef.current.push({ role: 'assistant', content: data.answer || reply })
+      lastReplyRef.current = reply
+      noteLaneSuccess(data.route)
+      speak(reply)
+    } catch (e) {
+      setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
+      setS(streamRef.current ? 'listening' : 'idle')
+    }
+  }, [trackJob, noteLaneSuccess, speak])
 
   const onFrame = useCallback((input: Float32Array) => {
     // Half-duplex: ignore mic unless we're actively listening
@@ -423,6 +533,38 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
 
       {error && <p className="text-[12px] text-red-600 mb-3">{error}</p>}
 
+      {/* first-success toast — teaches an adjacent capability, once per lane */}
+      {toast && (
+        <div className="mb-3 animate-fade-up-in">
+          <div className="inline-block px-3.5 py-2 rounded-xl bg-[#0E0E10] border border-white/10 shadow-lg">
+            <p className="text-[12px] leading-snug text-white/90">
+              <span className="font-semibold text-white">New trick</span>
+              <span className="text-white/50"> — </span>
+              {toast}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* capability chips — tappable example prompts, one per lane (rotates
+          with the conversation). Tapping runs the normal text path. */}
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {CHIP_POOL.map(({ lane, prompts }) => {
+          const text = prompts[turns.length % prompts.length]
+          return (
+            <button
+              key={lane}
+              onClick={() => sendText(text)}
+              disabled={status === 'thinking' || status === 'speaking' || brainOnline === false}
+              className="titlebar-no-drag px-3 py-1.5 rounded-full bg-surface-2 border border-border text-[11.5px] font-medium text-ink-60 hover:text-ink hover:border-border-md hover:shadow-sm transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={`Try the ${lane} lane`}
+            >
+              {text}
+            </button>
+          )
+        })}
+      </div>
+
       {/* control bar: mic button + waveform + status */}
       <div className="flex items-center gap-4 rounded-xl bg-cream-mid border border-border p-4">
         <button
@@ -470,6 +612,14 @@ function firstStepLabel(answer: string, max = 60): string | undefined {
   step = step.trim()
   if (!step) return undefined
   return step.length > max ? `${step.slice(0, max - 1)}…` : step
+}
+
+/** Decode a base64 PNG (from the main-process screen capture) into a Blob. */
+function b64ToBlob(b64: string, type: string): Blob {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new Blob([bytes], { type })
 }
 
 function encodeWav(frames: Float32Array[], srcRate: number, outRate = 16000): Blob {

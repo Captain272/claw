@@ -20,7 +20,7 @@ export const CLAW_ENABLED = process.env.CLAW_ASSISTANT !== '0'
 export const CLAW_SCREEN = process.env.CLAW_SCREEN !== '0'
 
 /** Capture the active screen to a temp PNG. Returns path, or null if not permitted. */
-function captureScreen(): Promise<string | null> {
+export function captureScreen(): Promise<string | null> {
   return new Promise((resolve) => {
     const out = path.join(os.tmpdir(), `claw-screen-${Date.now()}.png`)
     // -x = no sound, -t png. Needs macOS Screen Recording permission (prompts once).

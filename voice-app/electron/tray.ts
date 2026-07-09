@@ -1,4 +1,4 @@
-import { Tray, Menu, nativeImage, NativeImage, app } from 'electron'
+import { Tray, Menu, nativeImage, NativeImage, app, ipcMain } from 'electron'
 import path from 'path'
 import { existsSync } from 'fs'
 import { showMainWindow } from './windowManager'
@@ -135,6 +135,42 @@ export function createTray(): void {
   // Keep the "Show buddy" checkbox in sync when the buddy is toggled over IPC.
   onBuddyEnabledChanged(() => tray?.setContextMenu(buildContextMenu()))
   tray.on('click', () => showMainWindow())
+
+  // Menu-bar status pill (REVAMP §2.4): mirror the buddy's state next to the
+  // icon so users who hide the puppy still see what Claw is doing. Rides the
+  // same 'buddy:set-state' relay the buddy window uses (ipcMain allows
+  // multiple listeners per channel, so this doesn't disturb the buddy).
+  ipcMain.on('buddy:set-state', (_event, state: string) => {
+    pillState = state
+    refreshStatusPill()
+  })
+  refreshStatusPill()
+}
+
+// ─── Menu-bar status pill ───
+
+let pillState = 'idle'
+let pillOffline = false
+
+const PILL_TITLES: Record<string, string> = {
+  listening: '● Listening',
+  thinking: '◌ Thinking',
+  speaking: '◍ Speaking'
+}
+
+function refreshStatusPill(): void {
+  if (!tray) return
+  // Offline wins; idle/celebrating/error show no text (invisible until needed).
+  const title = pillOffline ? '○ Offline' : PILL_TITLES[pillState] || ''
+  try {
+    tray.setTitle(title, { fontType: 'monospacedDigit' })
+  } catch { /* setTitle is macOS-only */ }
+}
+
+/** Fed by main.ts's claw:health poll — offline overrides the state text. */
+export function setTrayClawHealth(healthy: boolean): void {
+  pillOffline = !healthy
+  refreshStatusPill()
 }
 
 function buildContextMenu(): Menu {

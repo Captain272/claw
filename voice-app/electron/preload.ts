@@ -104,10 +104,25 @@ const electronAPI = {
     ipcRenderer.send('widget:ready')
   },
 
+  // Consolidated permissions (onboarding polls status every ~1s; request
+  // triggers the native prompt or deep-links to the right Settings pane).
+  permissions: {
+    status: (): Promise<{ mic: string; screen: string; accessibility: boolean }> =>
+      ipcRenderer.invoke('permissions:status'),
+    request: (which: 'mic' | 'screen' | 'accessibility'): Promise<boolean> =>
+      ipcRenderer.invoke('permissions:request', which)
+  },
+
+  // On-demand Claw Core liveness probe (onboarding brain check).
+  clawHealthCheck: (): Promise<boolean> => ipcRenderer.invoke('claw:health-check'),
+
   // Companion — global Cmd+D toggles the in-window hands-free conversation.
   onCompanionToggle: (callback: () => void) => {
     ipcRenderer.on('companion:toggle', () => callback())
   },
+  // Best-effort screenshot (base64 PNG, or null) so the Companion can answer
+  // screen-context questions. The core only reads it when the query needs it.
+  captureScreen: (): Promise<string | null> => ipcRenderer.invoke('companion:capture-screen'),
   getAccessibilityStatus: (): Promise<boolean> => ipcRenderer.invoke('permissions:accessibility-status'),
   requestAccessibility: (): Promise<boolean> => ipcRenderer.invoke('permissions:request-accessibility'),
 

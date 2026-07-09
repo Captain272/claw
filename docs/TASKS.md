@@ -94,6 +94,6 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 
 ## M8 — Distribution & showcase
 - [ ] Codesign + notarize, DMG that works on a clean Mac
-- [ ] Onboarding: permissions walkthrough (mic, accessibility, screen recording)
+- [x] Onboarding: permissions walkthrough (mic, accessibility, screen recording) — REVAMP A1: 5-step live-verified flow in `Onboarding.tsx` + `electron/permissions.ts`, brain check, buddy participates
 - [ ] Product showcase page (buddy, voice waveform, overlay highlights, agent spawn)
 - [ ] Demo script + recording

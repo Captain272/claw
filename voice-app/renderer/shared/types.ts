@@ -68,6 +68,13 @@ export interface ElectronAPI {
   openMicSettings: () => void
   openAccessibilitySettings: () => void
   openKeyboardSettings: () => void
+  // Consolidated permissions surface (onboarding)
+  permissions: {
+    status: () => Promise<PermissionsStatus>
+    request: (which: PermissionKind) => Promise<boolean>
+  }
+  // On-demand Claw Core liveness probe (onboarding brain check)
+  clawHealthCheck: () => Promise<boolean>
   // Auto-update
   onUpdateDownloaded: (callback: (version: string) => void) => void
   restartToUpdate: () => void
@@ -75,6 +82,8 @@ export interface ElectronAPI {
   widgetReady: () => void
   // Companion — global hotkey toggles the in-window hands-free conversation
   onCompanionToggle: (callback: () => void) => void
+  // Best-effort screenshot (base64 PNG) for screen-context questions
+  captureScreen: () => Promise<string | null>
   getAccessibilityStatus: () => Promise<boolean>
   requestAccessibility: () => Promise<boolean>
   setLLMProvider: (provider: 'cloud' | 'local-llm') => void
@@ -139,6 +148,18 @@ export interface ElectronAPI {
   getLocalModelsEnabled: () => Promise<boolean>
   removeAllListeners: (channel: string) => void
 }
+
+// ─── Permissions (onboarding) ───
+
+export type MediaStatus = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+
+export interface PermissionsStatus {
+  mic: MediaStatus | string
+  screen: MediaStatus | string
+  accessibility: boolean
+}
+
+export type PermissionKind = 'mic' | 'screen' | 'accessibility'
 
 // ─── Buddy (cursor companion) ───
 

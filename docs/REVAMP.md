@@ -218,16 +218,16 @@ Phases are ordered so each ships something usable. A- and B-phases alternate
 - Exit: "what do you remember about X" answers from semantically-related notes
 
 ### Phase A1 — Onboarding (the HeyClicky moment)
-- [ ] Rebuild `Onboarding.tsx`: 5-step flow per §2.2 (welcome, mic, screen, accessibility, brain check)
-- [ ] Main-process permission helpers + poll IPC (`electron/main.ts` or new `permissions.ts`)
-- [ ] Buddy participates (waves on welcome, celebrates on finish)
-- [ ] Closes M8 "Onboarding: permissions walkthrough"
-- Exit: fresh macOS user account reaches a working first conversation unaided
+- [x] Rebuild `Onboarding.tsx`: 5-step flow per §2.2 (welcome, mic, screen, accessibility, brain check) + final screen teaching ⌘D hold-to-talk and "hey claw"
+- [x] Main-process permission helpers + poll IPC (new `electron/permissions.ts`: `permissions:status` snapshot + `permissions:request`; renderer polls at 1s)
+- [x] Buddy participates (waves on welcome, celebrates on finish — puppy artwork extracted to `PuppyFigure.tsx` so onboarding embeds the real character)
+- [x] Closes M8 "Onboarding: permissions walkthrough"
+- Exit: fresh macOS user account reaches a working first conversation unaided (still to be run on a fresh account; flow is live-verified per-permission)
 
 ### Phase A2 — Discovery & presence
-- [ ] Capability chips in Companion (context-rotated, tap-to-run)
-- [ ] First-success lane toasts via buddy bubble
-- [ ] Menu-bar status pill in `tray.ts`
+- [x] Capability chips in Companion (context-rotated, tap-to-run via `POST /ask {speak:false}` + OS-voice TTS)
+- [x] First-success lane toasts via buddy bubble + in-window toast (seen lanes persist in `claw_seen_lanes` localStorage)
+- [x] Menu-bar status pill in `tray.ts` (`● Listening / ◌ Thinking / ◍ Speaking / ○ Offline`, empty when idle; rides the `buddy:set-state` relay + claw:health)
 - Exit: a new user triggers 3+ lanes in their first session without instructions
 
 ### Phase B3 — Think mode + routing

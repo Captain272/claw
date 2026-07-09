@@ -7,7 +7,7 @@ process.stderr?.on('error', (err) => {
 })
 
 import { app, BrowserWindow, ipcMain, globalShortcut, shell, systemPreferences } from 'electron'
-import { readFileSync, writeFileSync } from 'fs'
+import { readFileSync, writeFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { keyboardManager, KeyboardEvent } from './keyboard'
 import { startBackend, stopBackend } from './backend'
@@ -19,9 +19,10 @@ import { initDB, saveSession, getSessions, getSession, updateSessionResult, clos
 import { getUsageSummary, resetUsage } from './usageTracker'
 import { getAudioFilePath, loadAudioFile } from './audio'
 import { pipelineTranscribe, getCachedConfig } from './api'
-import { createTray } from './tray'
+import { createTray, setTrayClawHealth } from './tray'
 import { features } from './featureFlags'
-import { clawHealthy } from './clawCore'
+import { clawHealthy, captureScreen } from './clawCore'
+import { registerPermissionsIPC } from './permissions'
 import { initErrorLogger, broadcastError } from './errorLogger'
 import { setApiKey, clearApiKey, hasApiKey, getMaskedKey } from './keyStore'
 import { validateApiKey } from './groq'
@@ -132,6 +133,8 @@ async function pollClawHealth(): Promise<void> {
     console.log('[main] Claw Core health:', healthy ? 'online' : 'offline')
   }
   lastClawHealthy = healthy
+  // Menu-bar status pill: offline overrides the buddy-state text.
+  setTrayClawHealth(healthy)
   try {
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send('claw:health', healthy)
@@ -576,6 +579,25 @@ function setupIPC(): void {
   // ─── Feature flag query ───
   ipcMain.handle('config:local-models-enabled', () => features.localModels)
 
+  // ─── Companion screen capture ───
+  // The in-window Companion attaches a screenshot to /listen so screen-context
+  // questions ("what's on my screen?") reach the vision lane. Best-effort:
+  // returns base64 PNG, or null if screen recording isn't permitted / capture
+  // failed — the turn proceeds without an image, same as before.
+  ipcMain.handle('companion:capture-screen', async () => {
+    try {
+      const shot = await captureScreen()
+      if (!shot) return null
+      try {
+        return readFileSync(shot).toString('base64')
+      } finally {
+        try { unlinkSync(shot) } catch { /* temp file already gone */ }
+      }
+    } catch {
+      return null
+    }
+  })
+
   // Widget position settings
   ipcMain.on('settings:widget-position', (_event, position: string) => {
     console.log('[main] Widget position changed to:', position)
@@ -736,6 +758,12 @@ function setupIPC(): void {
     return systemPreferences.isTrustedAccessibilityClient(true)
   })
 
+  // Consolidated permission snapshot + request IPC for onboarding (A1).
+  registerPermissionsIPC()
+
+  // On-demand brain liveness probe — onboarding's "warming up my brain" step
+  // polls this every second (the pushed 'claw:health' only updates every 15s).
+  ipcMain.handle('claw:health-check', () => clawHealthy())
 }
 
 // ─── Deep Link Protocol (claw://) ───
