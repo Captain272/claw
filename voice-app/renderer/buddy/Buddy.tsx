@@ -3,17 +3,20 @@ import type { BuddyState } from '../shared/types'
 
 // Buddy — the cursor companion character (window: electron/buddy.ts, #/buddy).
 //
-// A tiny round cream blob with expressive eyes, driven by 'buddy:state' IPC:
-//   idle        slow bob + occasional blink
-//   listening   leans forward, eyes wide, pulsing mic ring
-//   thinking    eyes look up, animated "…" dots
-//   speaking    mouth talks (scaleY oscillation), slight bounce
-//   celebrating happy arc eyes + CSS confetti burst (auto-reverts to idle)
-//   error       grey tint, sleepy eyes (also forced while Claw Core is offline)
+// Claw is a little cream puppy — floppy ears, button nose, waggy tail —
+// driven by 'buddy:state' IPC:
+//   idle        gentle breathing bob, occasional blink + ear twitch, lazy tail sway
+//   listening   ears perk up, curious head tilt, eyes wide, pulsing ring
+//   thinking    eyes look up, one ear half-raised, "…" dots, slow tail tick
+//   speaking    mouth talks (pink tongue peeks), happy eyes, medium tail wag
+//   celebrating fast tail wag, tongue out, squinty-happy eyes, hop + confetti
+//   error       lies down for a nap — ears droop, eyes closed, grey tint, "zzz"
+//               (also forced while Claw Core is offline)
 //
 // The window itself is click-through; everything here is pointer-events-none.
 // The main process eases the window toward the cursor; all character motion
-// is pure CSS (styles.css "BUDDY" section) so the render loop stays idle.
+// is pure CSS (styles.css "BUDDY" section — transform/opacity only) so the
+// render loop stays idle.
 
 const BUBBLE_HIDE_MS = 6_000
 const CELEBRATE_MS = 4_000
@@ -29,6 +32,15 @@ const CONFETTI = [
   { dx: -40, dy: -36, rot: 180, delay: 0.15, color: '#38B6FF' },
   { dx: 40, dy: -42, rot: -200, delay: 0.18, color: '#C28A14' },
 ]
+
+// Puppy coat — harmonised with the app's cream/ink design tokens (styles.css):
+// body = --color-cream, ears/tail a warmer tan step below it, snout a touch
+// lighter than the coat, ink outline = --color-ink, blush = --color-accent.
+const COAT = '#F0EDE4'      // --color-cream
+const COAT_LIGHT = '#FAF8F1' // snout / paws highlight
+const EAR = '#DFCFAF'        // warm tan (between cream-dark and gold)
+const INK = '#1A1714'        // --color-ink
+const TONGUE = '#EF8A9C'     // soft pink, sits happily next to --color-accent
 
 export default function Buddy() {
   const [state, setState] = useState<BuddyState>('idle')
@@ -73,7 +85,7 @@ export default function Buddy() {
     }
   }, [])
 
-  // Offline overrides whatever the pipelines say — the buddy naps.
+  // Offline overrides whatever the pipelines say — the puppy naps.
   const visual: BuddyState = offline ? 'error' : state
 
   return (
@@ -114,38 +126,100 @@ export default function Buddy() {
           <span /><span /><span />
         </div>
 
-        {/* the character itself */}
-        <svg className="buddy-svg" width="84" height="84" viewBox="0 0 96 96" fill="none">
-          {/* body — soft cream blob with an ink outline */}
-          <path
-            className="buddy-blob"
-            d="M48 18c19 0 32 13.5 32 32.5S67.5 82 48 82 16 69.5 16 50.5 29 18 48 18Z"
-            fill="#F0EDE4"
-            stroke="#1A1714"
-            strokeWidth="2.5"
-          />
-          {/* cheeks — warm accent blush */}
-          <g className="buddy-cheeks" fill="#E03030" opacity="0.22">
-            <circle cx="30" cy="58" r="5" />
-            <circle cx="66" cy="58" r="5" />
+        {/* nap zzz (error/offline only) */}
+        <div className="buddy-zzz" aria-hidden>
+          <span>z</span><span>z</span><span>z</span>
+        </div>
+
+        {/* the puppy */}
+        <svg className="buddy-svg" width="60" height="60" viewBox="0 0 96 96" fill="none">
+          {/* tail — chunky wag, drawn as an outlined stroke so it never reads
+              as a skinny mouse tail; base hides behind the body */}
+          <g className="buddy-tail">
+            <path d="M61 76 Q 71 73 75.5 63.5" stroke={INK} strokeWidth="11.5" strokeLinecap="round" fill="none" />
+            <path d="M61 76 Q 71 73 75.5 63.5" stroke={EAR} strokeWidth="7" strokeLinecap="round" fill="none" />
           </g>
-          {/* eyes */}
-          <g className="buddy-eyes">
-            <g className="buddy-eyes-open" fill="#1A1714">
-              <circle className="buddy-eye" cx="37" cy="49" r="4.5" />
-              <circle className="buddy-eye" cx="59" cy="49" r="4.5" />
+
+          {/* body — small, hinted below the head */}
+          <ellipse className="buddy-body" cx="48" cy="78.5" rx="17" ry="10.5"
+            fill={COAT} stroke={INK} strokeWidth="2.5" />
+
+          {/* front paws */}
+          <g className="buddy-paws" stroke={INK} strokeWidth="2" fill={COAT_LIGHT}>
+            <ellipse cx="40.5" cy="87" rx="5" ry="3.4" />
+            <ellipse cx="55.5" cy="87" rx="5" ry="3.4" />
+          </g>
+
+          {/* head group — ears attach behind the head so the tilt carries them */}
+          <g className="buddy-head">
+            {/* long floppy drop ears — hang DOWN past the cheeks (the doggiest
+                silhouette there is; upright/round side ears read as rodent) */}
+            <path
+              className="buddy-ear buddy-ear--l"
+              d="M31 25 C 20 24 13.5 33 15.5 45 C 17 54.5 23 60.5 28.5 57.5 C 33 55 33.5 42 32.5 31 Z"
+              fill={EAR} stroke={INK} strokeWidth="2.5" strokeLinejoin="round"
+            />
+            <path
+              className="buddy-ear buddy-ear--r"
+              d="M65 25 C 76 24 82.5 33 80.5 45 C 79 54.5 73 60.5 67.5 57.5 C 63 55 62.5 42 63.5 31 Z"
+              fill={EAR} stroke={INK} strokeWidth="2.5" strokeLinejoin="round"
+            />
+
+            {/* head */}
+            <ellipse cx="48" cy="46" rx="24.5" ry="22"
+              fill={COAT} stroke={INK} strokeWidth="2.5" />
+
+            {/* beagle-style patch over one eye */}
+            <circle cx="60.5" cy="42" r="9" fill={EAR} opacity="0.55" />
+
+            {/* cowlick tuft */}
+            <path d="M46 24.5 C 45.5 20 51 19.5 50.5 23.8"
+              stroke={INK} strokeWidth="2" strokeLinecap="round" fill="none" />
+
+            {/* snout patch */}
+            <ellipse cx="48" cy="55" rx="11" ry="8" fill={COAT_LIGHT} />
+
+            {/* cheeks — warm accent blush */}
+            <g className="buddy-cheeks" fill="#E03030" opacity="0.18">
+              <circle cx="31.5" cy="51.5" r="4" />
+              <circle cx="64.5" cy="51.5" r="4" />
             </g>
-            <g className="buddy-eyes-happy" stroke="#1A1714" strokeWidth="3" strokeLinecap="round" fill="none">
-              <path d="M32 50c2.5-4.5 7.5-4.5 10 0" />
-              <path d="M54 50c2.5-4.5 7.5-4.5 10 0" />
+
+            {/* eyes — big, set low on the face; one variant visible per state */}
+            <g className="buddy-eyes">
+              <g className="buddy-eyes-open">
+                <circle cx="37.5" cy="44.5" r="4.4" fill={INK} />
+                <circle cx="59.5" cy="44.5" r="4.4" fill={INK} />
+                <circle cx="35.9" cy="43" r="1.5" fill="#FFFFFF" opacity="0.9" />
+                <circle cx="57.9" cy="43" r="1.5" fill="#FFFFFF" opacity="0.9" />
+                <circle cx="38.9" cy="46.2" r="0.75" fill="#FFFFFF" opacity="0.6" />
+                <circle cx="60.9" cy="46.2" r="0.75" fill="#FFFFFF" opacity="0.6" />
+              </g>
+              <g className="buddy-eyes-happy" stroke={INK} strokeWidth="2.8" strokeLinecap="round" fill="none">
+                <path d="M33 46c2.4-4.2 6.8-4.2 9.2 0" />
+                <path d="M55 46c2.4-4.2 6.8-4.2 9.2 0" />
+              </g>
+              <g className="buddy-eyes-sleepy" stroke={INK} strokeWidth="2.8" strokeLinecap="round" fill="none">
+                <path d="M33.5 44.5c2.3 3 6.4 3 8.7 0" />
+                <path d="M55.5 44.5c2.3 3 6.4 3 8.7 0" />
+              </g>
             </g>
-            <g className="buddy-eyes-sleepy" stroke="#1A1714" strokeWidth="3" strokeLinecap="round">
-              <line x1="32" y1="50" x2="42" y2="50" />
-              <line x1="54" y1="50" x2="64" y2="50" />
+
+            {/* button nose (+ shine) — small and close to the mouth */}
+            <ellipse cx="48" cy="51.5" rx="3.4" ry="2.6" fill={INK} />
+            <circle cx="46.9" cy="50.6" r="0.9" fill="#FFFFFF" opacity="0.65" />
+
+            {/* mouth — closed "w" by default; open mouth + tongue for talking */}
+            <path
+              className="buddy-mouth-closed"
+              d="M43.8 55.5 Q46 58 48 56 Q50 58 52.2 55.5"
+              stroke={INK} strokeWidth="2.2" strokeLinecap="round" fill="none"
+            />
+            <g className="buddy-mouth-open-g">
+              <ellipse className="buddy-mouth-open" cx="48" cy="59" rx="3.9" ry="3" fill={INK} />
+              <rect className="buddy-tongue" x="45.9" y="57.6" width="4.2" height="6" rx="2.1" fill={TONGUE} />
             </g>
           </g>
-          {/* mouth */}
-          <rect className="buddy-mouth" x="43" y="61" width="10" height="7" rx="3.5" fill="#1A1714" />
         </svg>
       </div>
     </div>

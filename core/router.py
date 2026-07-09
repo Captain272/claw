@@ -131,6 +131,41 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         return _research(query, save, route_label="fast->research-fallback")
 
 
+def answer_stream(query, save=None, image_path=None, history=None, lane=None):
+    """
+    Streaming variant of answer() for the fast conversational lane: yields
+    ("delta", text) chunks as the model generates, then ("final", result-dict).
+    Every other lane — and any fast-path failure before text arrived — falls
+    back to the blocking answer() and yields a single ("final", result), so
+    callers never need lane-specific logic.
+    """
+    resolved = lane or classify(query)
+    screen_ask = lane is None and image_path and _wants_screen(query)
+    if resolved != "fast" or screen_ask:
+        yield ("final", answer(query, save=save, image_path=image_path,
+                               history=history, lane=lane))
+        return
+
+    sys = context.system_prompt(query)
+    if history:
+        sys += ("\n\nThis is an ongoing spoken conversation — keep replies short and natural, "
+                "reference earlier turns when relevant, and don't repeat yourself.")
+    chunks = []
+    try:
+        for delta in fast.chat_stream(system=sys, user=query, history=history):
+            chunks.append(delta)
+            yield ("delta", delta)
+    except Exception:
+        pass  # partial text (if any) is still used below
+    full = "".join(chunks).strip()
+    if not full:
+        # nothing generated -> same degradation chain as the blocking fast path
+        yield ("final", _research(query, save, route_label="fast->research-fallback"))
+        return
+    yield ("final", {"route": "fast", "answer": full,
+                     "speak": _split_summary(full)[1], "note_path": None})
+
+
 _CAPTURE_STRIP = re.compile(
     r"^(remember that|note that|save this[:,]?|keep in mind that|keep in mind|"
     r"for the record[:,]?|make a note( that)?|don'?t forget that|don'?t forget|jot down)\s+",

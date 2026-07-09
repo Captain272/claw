@@ -158,13 +158,18 @@ capture_triggers:
   - jot down
 
 # --- Memory index backend ---
-# vault       -> keyword scan over the Obsidian vault (today's default, no deps)
-# supermemory -> semantic index via api.supermemory.ai (needs SUPERMEMORY_API_KEY
-#                in .env). Obsidian stays the canonical human-readable store;
-#                supermemory is only the retrieval index. Any supermemory failure
-#                falls back to the vault scan — it can never break the assistant.
-memory_backend: vault
-supermemory_base_url: "https://api.supermemory.ai"
+# vault       -> keyword scan over the Obsidian vault (no deps)
+# supermemory -> semantic index via the LOCAL supermemory server
+#                (~/.local/bin/supermemory-server, started by scripts/memory.sh;
+#                data in <repo>/.supermemory/). Fully keyless: localhost requests
+#                auto-authenticate, embeddings are local (bge-base-en-v1.5), and
+#                the memory agent's LLM calls route through Claw Core's
+#                /v1/chat/completions bridge onto the `claude` CLI subscription.
+#                Obsidian stays the canonical human-readable store; supermemory
+#                is only the retrieval index. Any supermemory failure falls back
+#                to the vault scan — it can never break the assistant.
+memory_backend: supermemory
+supermemory_base_url: "http://127.0.0.1:8787"
 supermemory_add_path: "/v3/documents"        # POST {content, metadata, containerTag}
 supermemory_search_path: "/v3/search"        # POST {q, limit, containerTag}
 

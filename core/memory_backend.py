@@ -11,10 +11,12 @@ Backends:
     index. EVERY call is wrapped: short timeout, and any failure falls back to
     VaultBackend — supermemory being down must never break the assistant.
 
-Selection: config `memory_backend: vault|supermemory` (supermemory also needs
-SUPERMEMORY_API_KEY in env/.env, else it silently stays on vault). Endpoint
-paths live in config (`supermemory_add_path` / `supermemory_search_path`) so
-they can be corrected without code changes if the API differs.
+Selection: config `memory_backend: vault|supermemory`. SUPERMEMORY_API_KEY is
+OPTIONAL: the local supermemory server (supermemory_base_url on 127.0.0.1)
+auto-authenticates loopback requests, so no key/header is needed there; the
+hosted api.supermemory.ai still takes the key when present. Endpoint paths live
+in config (`supermemory_add_path` / `supermemory_search_path`) so they can be
+corrected without code changes if the API differs.
 """
 import requests
 
@@ -48,7 +50,10 @@ class SupermemoryBackend:
         self._fallback = VaultBackend()
 
     def _headers(self):
-        return {"Authorization": f"Bearer {creds.get('SUPERMEMORY_API_KEY')}"}
+        # No key -> no header: the local supermemory server auto-authenticates
+        # requests from localhost, so keyless operation just works.
+        key = creds.get("SUPERMEMORY_API_KEY")
+        return {"Authorization": f"Bearer {key}"} if key else {}
 
     def _url(self, path_key, default):
         base = config.get("supermemory_base_url", "https://api.supermemory.ai").rstrip("/")
@@ -113,11 +118,10 @@ _BACKEND = None
 
 
 def get_backend():
-    """The configured backend (cached). Missing supermemory key -> vault."""
+    """The configured backend (cached). No key needed for a local supermemory."""
     global _BACKEND
     if _BACKEND is None:
-        name = config.get("memory_backend", "vault")
-        if name == "supermemory" and creds.get("SUPERMEMORY_API_KEY"):
+        if config.get("memory_backend", "vault") == "supermemory":
             _BACKEND = SupermemoryBackend()
         else:
             _BACKEND = VaultBackend()

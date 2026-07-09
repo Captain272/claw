@@ -66,6 +66,70 @@ def claude_cli(system, user, history=None, timeout=120):
     return out
 
 
+def claude_cli_stream(system, user, history=None):
+    """
+    Streaming variant of claude_cli: yields text deltas as the model generates
+    (--output-format stream-json --include-partial-messages). Falls back to one
+    final chunk if the CLI version emits no partial deltas. Raises on no output.
+    """
+    parts = [system]
+    for m in (history or []):
+        parts.append(f"{m['role'].upper()}: {m['content']}")
+    parts.append(f"USER: {user}")
+    prompt = "\n\n".join(parts)
+    proc = subprocess.Popen(
+        ["claude", "-p", prompt, "--output-format", "stream-json",
+         "--include-partial-messages", "--verbose"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        cwd=tempfile.gettempdir(),
+    )
+    yielded = False
+    result_text = ""
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("type") == "stream_event":
+                ev = obj.get("event") or {}
+                if ev.get("type") == "content_block_delta":
+                    delta = ev.get("delta") or {}
+                    if delta.get("type") == "text_delta" and delta.get("text"):
+                        yielded = True
+                        yield delta["text"]
+            elif obj.get("type") == "result":
+                result_text = (obj.get("result") or "").strip()
+    finally:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    if not yielded:
+        if not result_text:
+            err = (proc.stderr.read() if proc.stderr else "") or ""
+            raise AllProvidersFailed(f"claude cli stream empty: {err[-200:]}")
+        yield result_text
+
+
+def chat_stream(system, user, history=None):
+    """
+    Streaming completion: yields text deltas. True token streaming on the claude
+    CLI path; the keyed-chain fallback yields the whole reply as a single chunk
+    (still correct, just not incremental). Same failover order as chat().
+    """
+    if config.get("prefer_claude_cli", False):
+        try:
+            yield from claude_cli_stream(system, user, history=history)
+            return
+        except Exception:
+            pass  # fall back to the blocking path below
+    yield chat(system, user, history=history)
+
+
 def chat(system, user, timeout=60, history=None):
     """
     Completion via the provider chain; first success wins. Falls back to the local

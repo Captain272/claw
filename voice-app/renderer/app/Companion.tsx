@@ -99,24 +99,120 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [turns, status])
 
+  const brainOnlineRef = useRef<boolean | null>(null)
   useEffect(() => {
-    window.electronAPI?.onClawHealth?.((healthy) => setBrainOnline(healthy))
+    window.electronAPI?.onClawHealth?.((healthy) => {
+      brainOnlineRef.current = healthy
+      setBrainOnline(healthy)
+      // Brain died mid-turn: never leave the UI stuck on "Thinking…" while the
+      // offline pill + napping buddy say the opposite.
+      if (!healthy && statusRef.current === 'thinking') setS('listening')
+      if (healthy) setError((e) => (e && e.startsWith('Claw Core is offline') ? null : e))
+    })
     return () => window.electronAPI?.removeAllListeners?.('claw:health')
   }, [])
 
   const sendTurn = useCallback(async (wav: Blob) => {
+    // Known-offline: don't pretend to think — surface it and keep listening.
+    if (brainOnlineRef.current === false) {
+      setError('Claw Core is offline — replies will resume once it\u2019s back.')
+      return
+    }
     setS('thinking')
     try {
       const fd = new FormData()
       fd.append('audio', wav, 'turn.wav')
       fd.append('speak', 'false')   // renderer speaks via the OS voice
+      fd.append('stream', 'true')   // NDJSON: transcript → delta* → final
       fd.append('history', JSON.stringify(historyRef.current.slice(-12)))
-      const res = await fetch(`${BRAIN}/listen`, { method: 'POST', body: fd })
-      const data = await res.json()
+      // STT + a slow lane can take ~30s; a hung socket must not stick "Thinking…"
+      const res = await fetch(`${BRAIN}/listen`, {
+        method: 'POST', body: fd, signal: AbortSignal.timeout(120_000),
+      })
+      if (!res.body) throw new Error('empty response body')
+
+      // ── speak-while-generating ──
+      // Text arrives as deltas; every completed sentence is queued to TTS
+      // immediately, so speech starts after the FIRST sentence, not the last.
+      let streamed = ''          // reply text received so far
+      let spokenUpTo = 0         // chars already handed to TTS
+      let pendingUtterances = 0  // queued/active TTS chunks
+      let streamDone = false
+      let bubbleOpen = false     // live claw bubble exists in the transcript
+
+      const maybeFinish = () => {
+        if (streamDone && pendingUtterances === 0 && statusRef.current === 'speaking') {
+          setS('listening')
+        }
+      }
+      const speakChunk = (text: string) => {
+        if (statusRef.current === 'thinking') {
+          lastReplyRef.current = text   // buddy bubble shows speech as it starts
+          setS('speaking')
+        }
+        pendingUtterances++
+        const u = new SpeechSynthesisUtterance(text)
+        u.rate = 1.05
+        u.onend = () => { pendingUtterances--; maybeFinish() }
+        u.onerror = () => { pendingUtterances--; maybeFinish() }
+        window.speechSynthesis.speak(u)   // queues behind earlier chunks
+      }
+      const flushSentences = (force = false) => {
+        const unspoken = streamed.slice(spokenUpTo)
+        if (force) {
+          if (unspoken.trim()) speakChunk(unspoken.trim())
+          spokenUpTo = streamed.length
+          return
+        }
+        // up to the last COMPLETED sentence — punctuation followed by whitespace
+        // (the trailing space keeps decimals like "3.5" unspoken until done)
+        const re = /[.!?…][)"'\u201d]*\s+/g
+        let end = -1
+        for (let m = re.exec(unspoken); m; m = re.exec(unspoken)) end = m.index + m[0].length
+        if (end > 0) {
+          const chunk = unspoken.slice(0, end).trim()
+          if (chunk) speakChunk(chunk)
+          spokenUpTo += end
+        }
+      }
+      const showPartial = (text: string) => {
+        setTurns((t) => {
+          const next = [...t]
+          if (bubbleOpen) next[next.length - 1] = { ...next[next.length - 1], text }
+          else { next.push({ role: 'claw', text }); bubbleOpen = true }
+          return next
+        })
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      let final: any = null   // eslint-disable-line @typescript-eslint/no-explicit-any
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buf += decoder.decode(value, { stream: true })
+        let nl
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const raw = buf.slice(0, nl).trim()
+          buf = buf.slice(nl + 1)
+          if (!raw) continue
+          const ev = JSON.parse(raw)
+          if (ev.type === 'transcript') {
+            setTurns((t) => [...t, { role: 'user', text: String(ev.transcript).trim() }])
+          } else if (ev.type === 'delta') {
+            streamed += ev.text || ''
+            showPartial(streamed.trim())
+            flushSentences()
+          } else if (ev.type === 'final') {
+            final = ev
+          }
+        }
+      }
+
+      const data = final || {}
       const said = (data.transcript || '').trim()
-      const reply = (data.speak || data.answer || '').trim()
       if (!said) { setS('listening'); return }   // heard noise, not speech
-      setTurns((t) => [...t, { role: 'user', text: said }])
 
       // Guide lane: a "point" is SCREEN coords of a UI target — draw the tutor
       // highlight ring there, captioned with the first step of the answer.
@@ -124,7 +220,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
         window.electronAPI?.overlay?.highlight({
           x: data.point.x,
           y: data.point.y,
-          label: firstStepLabel(data.answer || reply)
+          label: firstStepLabel(data.answer || data.speak || streamed)
         })
       }
 
@@ -134,14 +230,27 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
         trackJob(String(data.job_id))
       }
 
-      if (reply) {
-        setTurns((t) => [...t, { role: 'claw', text: reply, route: data.route }])
-        historyRef.current.push({ role: 'user', content: said })
-        historyRef.current.push({ role: 'assistant', content: data.answer || reply })
-        lastReplyRef.current = reply   // buddy speech bubble text
-        speak(reply)
+      const reply = (streamed || data.speak || data.answer || '').trim()
+      if (!reply) { setS('listening'); return }
+
+      // settle the claw bubble: final text + lane tag
+      setTurns((t) => {
+        const next = [...t]
+        const turn = { role: 'claw' as const, text: reply, route: data.route }
+        if (bubbleOpen) next[next.length - 1] = turn
+        else next.push(turn)
+        return next
+      })
+      historyRef.current.push({ role: 'user', content: said })
+      historyRef.current.push({ role: 'assistant', content: data.answer || reply })
+      lastReplyRef.current = reply   // buddy speech bubble text
+
+      if (streamed) {
+        flushSentences(true)   // speak whatever trails the last sentence break
+        streamDone = true
+        maybeFinish()          // queue may already be drained
       } else {
-        setS('listening')
+        speak(reply)           // non-fast lanes arrive whole — speak as before
       }
     } catch (e) {
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)

@@ -5,6 +5,12 @@ real-time screen vision, tutor overlays, background agents — with supermemory-
 memory. Reference spec: HeyClicky product prompt (2026-07-07). Brand stays **Claw**;
 wake words are configurable.
 
+> **Revamp (2026-07-09):** the remaining open items below (M3 auto-start, M4 rolling
+> context, M6 re-sync, all of M7/M8) are absorbed into the phased revamp plan —
+> see **[docs/REVAMP.md](REVAMP.md)** for the design spec and execution order
+> (phases B1/B2/A1/A2/B3/A3/A4). New work tracks there; this file stays the
+> historical milestone record.
+
 Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 
 ---
@@ -74,10 +80,12 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] supermemory adapter (v3 documents/search, 5s timeouts, graceful fallback);
       indexes on save_note/capture, queries for recall + context grounding
 - [x] Backfill script: `python -m core.backfill_memory`
-- [ ] **Get a SUPERMEMORY_API_KEY into .env** (or self-host), flip
-      `memory_backend: supermemory`, run backfill + smoke test — blocked on key
+- [x] ~~Get a SUPERMEMORY_API_KEY~~ superseded: local supermemory server runs
+      KEYLESS (scripts/memory.sh + core's /v1 claude-CLI bridge);
+      `memory_backend: supermemory` flipped; backfill has hash-state dedupe
 - [x] Obsidian stays the human-readable canonical store; supermemory is the index
-- [ ] Periodic OpenClaw↔vault re-sync (today: one-shot at startup only)
+- [x] Periodic OpenClaw↔vault re-sync — 30-min daemon thread in core/server.py
+      (index self-heal for failed docs → REVAMP.md phase B2)
 
 ## M7 — Integrations & productivity
 - [ ] Gmail / Google Calendar / Notion / Linear through OpenClaw tools (agent lane)

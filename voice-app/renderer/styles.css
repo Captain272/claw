@@ -1274,14 +1274,18 @@ body.widget-body #root {
   position: absolute;
   left: 8px;
   bottom: 8px;
-  width: 84px;
-  height: 84px;
+  width: 60px;
+  height: 60px;
 }
 
 .buddy-svg {
   position: relative;
   z-index: 2;
   display: block;
+  /* always fill the char box — a stale width/height attribute must never
+     overflow the window and clip the puppy's body */
+  width: 100%;
+  height: 100%;
   animation: buddy-bob 3.2s ease-in-out infinite;
   filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18));
   transition: transform 0.25s ease, filter 0.3s ease, opacity 0.3s ease;
@@ -1298,19 +1302,34 @@ body.widget-body #root {
   transition: transform 0.2s ease;
 }
 
-.buddy-mouth {
-  transform-origin: 48px 64.5px;
+/* ─── Mouth: closed "w" by default, open mouth + tongue only while talking ─── */
+.buddy-mouth-closed {
+  transform-origin: 48px 56px;
   transition: transform 0.2s ease;
 }
+.buddy-mouth-open-g {
+  display: none;
+  transform-origin: 48px 58px;
+}
+
+/* ─── Tail & ears (transform origins in viewBox units) ─── */
+.buddy-tail {
+  transform-origin: 61px 76px;
+  animation: buddy-tail-sway 3.2s ease-in-out infinite;
+}
+.buddy-ear--l { transform-origin: 31px 27px; }
+.buddy-ear--r { transform-origin: 65px 27px; }
+.buddy-ear { transition: transform 0.25s ease; }
+.buddy-ear--l { animation: buddy-ear-twitch 7s ease-in-out infinite; }
 
 /* ─── Mic ring (listening) ─── */
 .buddy-ring {
   position: absolute;
   left: 50%;
   top: 54%;
-  width: 76px;
-  height: 76px;
-  margin: -38px 0 0 -38px;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
   border-radius: 50%;
   border: 2px solid rgba(224, 48, 48, 0.55);
   opacity: 0;
@@ -1320,8 +1339,8 @@ body.widget-body #root {
 /* ─── Thinking dots ─── */
 .buddy-dots {
   position: absolute;
-  left: 62px;
-  top: -12px;
+  left: 46px;
+  top: -10px;
   display: none;
   gap: 3px;
   align-items: center;
@@ -1338,11 +1357,32 @@ body.widget-body #root {
 .buddy-dots span:nth-child(2) { animation-delay: 0.15s; }
 .buddy-dots span:nth-child(3) { animation-delay: 0.3s; }
 
+/* ─── Nap zzz (error/offline only) ─── */
+.buddy-zzz {
+  position: absolute;
+  left: 40px;
+  top: -14px;
+  display: none;
+  z-index: 3;
+  font-family: var(--font-primary);
+  font-weight: 700;
+  color: rgba(26, 23, 20, 0.55);
+  line-height: 1;
+}
+.buddy-zzz span {
+  display: inline-block;
+  animation: buddy-zzz-float 2.4s ease-in-out infinite;
+}
+.buddy-zzz span:nth-child(1) { font-size: 9px; }
+.buddy-zzz span:nth-child(2) { font-size: 11px; animation-delay: 0.3s; }
+.buddy-zzz span:nth-child(3) { font-size: 13px; animation-delay: 0.6s; }
+.buddy--error .buddy-zzz { display: block; }
+
 /* ─── Speech bubble ─── */
 .buddy-bubble {
   position: absolute;
   left: 14px;
-  bottom: 104px;
+  bottom: 80px;
   max-width: 228px;
   padding: 7px 11px;
   background: #0E0E10;
@@ -1386,30 +1426,41 @@ body.widget-body #root {
 
 /* ─── Per-state overrides ─── */
 
-/* listening — lean forward, eyes wide, ring pulses */
+/* listening — lean forward, eyes wide, ears lift, ring pulses */
 .buddy--listening .buddy-svg {
   transform: rotate(-4deg) translateY(2px);
   animation: buddy-lean 1.6s ease-in-out infinite;
 }
-.buddy--listening .buddy-eyes-open { transform: scale(1.28); animation: none; }
+.buddy--listening .buddy-eyes-open { transform: scale(1.22); animation: none; }
+.buddy--listening .buddy-ear--l { transform: rotate(10deg) translateY(-2px); animation: none; }
+.buddy--listening .buddy-ear--r { transform: rotate(-10deg) translateY(-2px); }
 .buddy--listening .buddy-ring { animation: buddy-ring-pulse 1.5s ease-out infinite; }
 
-/* thinking — eyes look up, dots appear */
-.buddy--thinking .buddy-eyes-open { transform: translateY(-4.5px); }
+/* thinking — eyes look up, one ear half-raised, dots appear, slow tail tick */
+.buddy--thinking .buddy-eyes-open { transform: translateY(-4px); }
+.buddy--thinking .buddy-ear--r { transform: rotate(-14deg) translateY(-2.5px); }
 .buddy--thinking .buddy-dots { display: flex; }
-.buddy--thinking .buddy-mouth { transform: scaleX(0.7) scaleY(0.55); }
+.buddy--thinking .buddy-mouth-closed { transform: scaleX(0.7); }
+.buddy--thinking .buddy-tail { animation: buddy-tail-sway 4.5s ease-in-out infinite; }
 
-/* speaking — mouth talks, slight bounce */
+/* speaking — open mouth + tongue talk, slight bounce, medium tail wag */
 .buddy--speaking .buddy-svg { animation: buddy-bounce 0.55s ease-in-out infinite; }
-.buddy--speaking .buddy-mouth { animation: buddy-talk 0.28s ease-in-out infinite alternate; }
+.buddy--speaking .buddy-mouth-closed { display: none; }
+.buddy--speaking .buddy-mouth-open-g {
+  display: block;
+  animation: buddy-talk 0.28s ease-in-out infinite alternate;
+}
+.buddy--speaking .buddy-tail { animation: buddy-tail-wag 0.7s ease-in-out infinite; }
 
-/* celebrating — happy arc eyes, big grin, hop */
+/* celebrating — happy arc eyes, tongue out, hop, fast tail wag */
 .buddy--celebrating .buddy-eyes-open  { display: none; }
 .buddy--celebrating .buddy-eyes-happy { display: block; }
 .buddy--celebrating .buddy-svg { animation: buddy-hop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite; }
-.buddy--celebrating .buddy-mouth { transform: scaleX(1.5) scaleY(1.15); }
+.buddy--celebrating .buddy-mouth-closed { display: none; }
+.buddy--celebrating .buddy-mouth-open-g { display: block; transform: scale(1.2); }
+.buddy--celebrating .buddy-tail { animation: buddy-tail-wag 0.35s ease-in-out infinite; }
 
-/* error / offline — grey tint, sleepy eyes, flat mouth */
+/* error / offline — grey tint, sleepy eyes, ears + tail droop */
 .buddy--error .buddy-svg {
   filter: grayscale(1) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.18));
   opacity: 0.75;
@@ -1417,7 +1468,10 @@ body.widget-body #root {
 }
 .buddy--error .buddy-eyes-open   { display: none; }
 .buddy--error .buddy-eyes-sleepy { display: block; }
-.buddy--error .buddy-mouth { transform: scaleX(0.6) scaleY(0.4); }
+.buddy--error .buddy-mouth-closed { transform: scaleX(0.6); }
+.buddy--error .buddy-ear--l { transform: rotate(-7deg) translateY(2px); animation: none; }
+.buddy--error .buddy-ear--r { transform: rotate(7deg) translateY(2px); }
+.buddy--error .buddy-tail { animation: none; transform: rotate(18deg); }
 .buddy--error .buddy-cheeks { opacity: 0; }
 
 /* ─── Buddy keyframes ─── */
@@ -1445,6 +1499,23 @@ body.widget-body #root {
   0%, 100% { transform: translateY(0) rotate(0deg); }
   30%      { transform: translateY(-9px) rotate(-3deg); }
   60%      { transform: translateY(0) rotate(2deg); }
+}
+@keyframes buddy-zzz-float {
+  0%, 100% { transform: translateY(0); opacity: 0.5; }
+  50%      { transform: translateY(-3px); opacity: 1; }
+}
+@keyframes buddy-tail-sway {
+  0%, 100% { transform: rotate(0deg); }
+  50%      { transform: rotate(9deg); }
+}
+@keyframes buddy-tail-wag {
+  0%, 100% { transform: rotate(-8deg); }
+  50%      { transform: rotate(14deg); }
+}
+@keyframes buddy-ear-twitch {
+  0%, 90%, 100% { transform: rotate(0deg); }
+  93%           { transform: rotate(-5deg); }
+  96%           { transform: rotate(2deg); }
 }
 @keyframes buddy-ring-pulse {
   0%   { transform: scale(0.85); opacity: 0.7; }
