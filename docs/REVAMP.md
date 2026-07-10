@@ -230,12 +230,12 @@ Phases are ordered so each ships something usable. A- and B-phases alternate
 - [x] Menu-bar status pill in `tray.ts` (`● Listening / ◌ Thinking / ◍ Speaking / ○ Offline`, empty when idle; rides the `buddy:set-state` relay + claw:health)
 - Exit: a new user triggers 3+ lanes in their first session without instructions
 
-### Phase B3 — Think mode + routing — shipped 2026-07-09 (llama tie-breaker deferred)
-- [x] `think` lane: CLI with Read/WebSearch tools (`think_model`, `think_timeout` in config), spoken ack via NDJSON `meta.think_ack`
+### Phase B3 — Think mode + routing — shipped 2026-07-10
+- [x] `think` lane: CLI with Read/WebSearch tools (`think_model`, `think_timeout` in config); ack spoken immediately (server-side on blocking paths, first stream delta on `/listen stream=true`)
 - [x] `core/think.py` agent-playbook discipline + streaming through `/listen stream=true`
-- [ ] `llama-server` tie-breaker classification for triggerless queries (deferred — needs core↔Electron port contract)
-- [ ] Optional transcript readback guard (config-gated)
-- Exit: "look into why my build is failing" gives a tool-grounded answer, narrated
+- [x] `llama-server` tie-breaker for triggerless >6-word queries (`lane_classifier_url`, empty=off, 1s timeout, silent skip when down — works with any local OpenAI-compatible server)
+- [x] Transcript readback guard (`stt_readback: false` config gate; prepends "You asked: …" on confusion-signal replies)
+- [x] Exit verified: "figure out why my supermemory index was returning zero results" → route=think, tool-grounded multi-point answer + SUMMARY speech line
 
 ### Phase A3 — Single-app packaging
 - [ ] PyInstaller one-folder core build + `extraResources` wiring; drop `companion.ts` hardcoded path
