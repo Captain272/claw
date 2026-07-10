@@ -237,10 +237,9 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
             sys += ("\n\nThis is an ongoing spoken conversation — keep replies short and natural, "
                     "reference earlier turns when relevant, and don't repeat yourself.")
     chunks = []
-    if resolved == "think":
-        # immediate ack — the tool run takes 10-30s; the client speaks this
-        # sentence right away (it is not part of the final answer text)
-        yield ("delta", str(config.get("think_ack", "Let me think about that.")) + " ")
+    # NB: the think-lane ack is NOT yielded here — /listen's NDJSON emits a
+    # {"type":"meta","think_ack":…} line that the companion speaks immediately;
+    # blocking callers get the ack via tts.speak inside _think().
     stream_fn = fast.think_stream if resolved == "think" else fast.chat_stream
     try:
         for delta in stream_fn(system=sys, user=query, history=history):
