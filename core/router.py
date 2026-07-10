@@ -14,7 +14,7 @@ The orchestrator: pick a lane, run it, persist to memory, return a reply.
 """
 import re
 
-from . import config, context, fast, jobs, memory, openclaw
+from . import config, context, fast, jobs, memory, openclaw, think
 
 _SAVE_INTENT = re.compile(
     r"\b(research|look up|find out|save this|remember|note that|write.*note|dig into)\b",
@@ -22,8 +22,21 @@ _SAVE_INTENT = re.compile(
 )
 
 
+def _quota_reply(exc, route="fast"):
+    """
+    One honest sentence when the Claude subscription is dry AND every fallback
+    provider failed (fast.chat only raises ClaudeQuotaError after exhausting the
+    chain). Error text must never be spoken as if it were an answer.
+    """
+    reset = getattr(exc, "reset", None)
+    msg = ("I'm out of Claude quota right now — try again after the reset at "
+           f"{reset}.") if reset else \
+          "I'm out of Claude quota right now — try again after the reset."
+    return {"route": route, "answer": msg, "speak": msg, "note_path": None}
+
+
 def classify(query):
-    """Return 'point', 'status', 'capture', 'recall', 'guide', 'agent', 'research', or 'fast'."""
+    """Return lane name: point, status, capture, recall, guide, think, agent, research, or fast."""
     c = config.load()
     low = query.lower()
     # point/click is an on-screen action — decide it before the text lanes
@@ -49,6 +62,10 @@ def classify(query):
     for trig in c.get("guide_triggers", []):
         if trig in low:
             return "guide"
+    # think before agent/research — deeper reasoning with tools, still synchronous
+    for trig in c.get("think_triggers", []):
+        if trig in low:
+            return "think"
     for trig in c.get("agent_triggers", []):
         if trig in low:
             return "agent"
@@ -115,6 +132,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         return _guide(query, image_path)
     if lane == "research":
         return _research(query, save)
+    if lane == "think":
+        return _think(query, history=history)
     if lane == "agent":
         return _agent(query)
 
@@ -127,6 +146,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         full = fast.chat(system=sys, user=query, history=history)
         return {"route": "fast", "answer": full, "speak": _split_summary(full)[1],
                 "note_path": None}
+    except fast.ClaudeQuotaError as e:
+        return _quota_reply(e)  # everything (CLI + keyed chain) is dry — say so
     except Exception:
         return _research(query, save, route_label="fast->research-fallback")
 
@@ -141,28 +162,42 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
     """
     resolved = lane or classify(query)
     screen_ask = lane is None and image_path and _wants_screen(query)
-    if resolved != "fast" or screen_ask:
+    streamable = resolved in ("fast", "think") and not screen_ask
+    if not streamable:
         yield ("final", answer(query, save=save, image_path=image_path,
                                history=history, lane=lane))
         return
 
-    sys = context.system_prompt(query)
-    if history:
-        sys += ("\n\nThis is an ongoing spoken conversation — keep replies short and natural, "
-                "reference earlier turns when relevant, and don't repeat yourself.")
+    if resolved == "think":
+        sys = think.system_prompt(query)
+        if history:
+            sys += ("\n\nThis is an ongoing spoken conversation — reference earlier "
+                    "turns when relevant.")
+    else:
+        sys = context.system_prompt(query)
+        if history:
+            sys += ("\n\nThis is an ongoing spoken conversation — keep replies short and natural, "
+                    "reference earlier turns when relevant, and don't repeat yourself.")
     chunks = []
+    stream_fn = fast.think_stream if resolved == "think" else fast.chat_stream
     try:
-        for delta in fast.chat_stream(system=sys, user=query, history=history):
+        for delta in stream_fn(system=sys, user=query, history=history):
             chunks.append(delta)
             yield ("delta", delta)
+    except fast.ClaudeQuotaError as e:
+        if not chunks:
+            yield ("final", _quota_reply(e, route=resolved))
+            return
     except Exception:
-        pass  # partial text (if any) is still used below
+        pass
     full = "".join(chunks).strip()
     if not full:
-        # nothing generated -> same degradation chain as the blocking fast path
-        yield ("final", _research(query, save, route_label="fast->research-fallback"))
+        if resolved == "think":
+            yield ("final", _think(query, history=history))
+        else:
+            yield ("final", _research(query, save, route_label="fast->research-fallback"))
         return
-    yield ("final", {"route": "fast", "answer": full,
+    yield ("final", {"route": resolved, "answer": full,
                      "speak": _split_summary(full)[1], "note_path": None})
 
 
@@ -282,6 +317,8 @@ def _guide(query, image_path=None):
         )
         try:
             steps = fast.chat(system=sys, user=query)
+        except fast.ClaudeQuotaError as e:
+            return _quota_reply(e, route="guide")
         except Exception:
             msg = "I couldn't put a walkthrough together just now."
             return {"route": "guide", "answer": msg, "speak": msg, "note_path": None,
@@ -293,6 +330,38 @@ def _guide(query, image_path=None):
         speak = speak[:239] + "…"
     return {"route": "guide", "answer": steps, "speak": speak, "note_path": None,
             "point": point}
+
+
+def _think(query, history=None):
+    """
+    Think lane — agentic reasoning via the CLI (Read/WebSearch tools), 10–30s.
+    Falls back to web-grounded chat if tools fail. Immediate ack is spoken by
+    the client when it sees route=think on the final payload.
+    """
+    sys = think.system_prompt(query)
+    if history:
+        sys += ("\n\nThis is an ongoing spoken conversation — reference earlier "
+                "turns when relevant.")
+    try:
+        full = fast.think(system=sys, user=query, history=history)
+    except fast.ClaudeQuotaError as e:
+        return _quota_reply(e, route="think")
+    except Exception:
+        # last resort: fast chat without tools
+        try:
+            full = fast.chat(system=sys, user=query, history=history)
+        except fast.ClaudeQuotaError as e:
+            return _quota_reply(e, route="think")
+        except Exception:
+            full = "I couldn't work through that just now — try again in a moment."
+    body, speak = _split_summary(full)
+    return {
+        "route": "think",
+        "answer": full,
+        "speak": speak,
+        "note_path": None,
+        "think_ack": "Let me think about that.",
+    }
 
 
 def _capture(query):
@@ -313,7 +382,7 @@ def _recall(query, history=None):
     OpenClaw memory. No web. In companion mode the recent conversation is a source too,
     so "what did I just say" works.
     """
-    block, titles = memory.context_block(query, limit=4)
+    block, titles = memory.context_block(query, limit=5)
     convo = "\n".join(f"{m['role']}: {m['content']}" for m in (history or [])[-8:])
     if not block and not convo:
         return {"route": "recall",
@@ -336,6 +405,8 @@ def _recall(query, history=None):
     )
     try:
         full = fast.chat(system=sys, user=query, history=history)
+    except fast.ClaudeQuotaError as e:
+        return _quota_reply(e, route="recall")
     except Exception:
         full = "I couldn't reach the model to read your notes just now."
     _b, speak = _split_summary(full)
@@ -352,6 +423,10 @@ def _research(query, save, route_label="research"):
     )
     try:
         full = fast.research(system=sys, user=query)
+    except fast.ClaudeQuotaError as e:
+        # the agent fallback runs on the same dry subscription — don't burn
+        # minutes to fail again; speak the honest quota sentence instead
+        return _quota_reply(e, route=route_label)
     except Exception:
         # last resort: the slow OpenClaw agent (still returns an answer)
         full = openclaw.agent_turn(query, timeout=config.get("agent_timeout", 180))

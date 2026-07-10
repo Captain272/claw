@@ -85,7 +85,9 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
       `memory_backend: supermemory` flipped; backfill has hash-state dedupe
 - [x] Obsidian stays the human-readable canonical store; supermemory is the index
 - [x] Periodic OpenClaw↔vault re-sync — 30-min daemon thread in core/server.py
-      (index self-heal for failed docs → REVAMP.md phase B2)
+- [x] Index self-heal for failed docs (REVAMP phase B2, 2026-07-09): a note is
+      recorded as done only after supermemory confirms ingest; failed docs are
+      deleted + re-indexed on every backfill/re-sync pass
 
 ## M7 — Integrations & productivity
 - [ ] Gmail / Google Calendar / Notion / Linear through OpenClaw tools (agent lane)

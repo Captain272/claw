@@ -7,6 +7,8 @@ research() -> Brave web search (their key) + summarize via the chain. No depende
               on any single LLM provider's web feature, so research stays up.
 """
 import json
+import os
+import re
 import subprocess
 import tempfile
 import urllib.parse
@@ -19,6 +21,53 @@ from . import config, creds
 
 class AllProvidersFailed(RuntimeError):
     pass
+
+
+class ClaudeQuotaError(RuntimeError):
+    """
+    The Claude subscription is out of quota (session/usage limit). Raised instead
+    of returning the CLI's limit notice, so a quota outage degrades down the
+    provider chain instead of being SPOKEN as if it were the answer. `reset`
+    carries the reset time (e.g. "4:50am") when the notice mentioned one.
+    """
+    def __init__(self, message, reset=None):
+        super().__init__(message)
+        self.reset = reset
+
+
+# Known phrasings of the CLI's out-of-quota notices (tolerant; they change).
+_QUOTA_RE = re.compile(
+    r"hit your session limit|out of extra usage|usage limit|resets\s*\d|please upgrade",
+    re.IGNORECASE,
+)
+_QUOTA_RESET_RE = re.compile(r"resets\s+(?:at\s+)?(\d[\w:]*(?:\s*[ap]\.?m\.?)?)", re.IGNORECASE)
+
+
+def _quota_check(text):
+    """
+    Raise ClaudeQuotaError when `text` is the CLI's quota/limit notice rather
+    than an answer. Notices are short one-liners — the length guard keeps a real
+    answer that merely *discusses* usage limits from tripping the regex.
+    """
+    text = (text or "").strip()
+    if text and len(text) < 300 and _QUOTA_RE.search(text):
+        m = _QUOTA_RESET_RE.search(text)
+        raise ClaudeQuotaError(text[:200], reset=m.group(1).strip() if m else None)
+
+
+def _cli_cmd(prompt, extra=None):
+    """
+    Build a `claude -p` command with the model tier pinned from config
+    (`cli_model`) — voice replies must never ride the CLI's default tier.
+    Test hook: CLAW_FAKE_QUOTA=1 simulates a dry subscription (raises
+    ClaudeQuotaError before spawning) — used by the B1 quota exit test only.
+    """
+    if os.environ.get("CLAW_FAKE_QUOTA"):
+        raise ClaudeQuotaError(
+            "You've hit your session limit (CLAW_FAKE_QUOTA test hook) · resets 4:50am",
+            reset="4:50am")
+    cmd = ["claude", "-p", prompt, "--model", str(config.get("cli_model", "sonnet"))]
+    return cmd + (extra or [])
 
 
 def _providers():
@@ -57,13 +106,22 @@ def claude_cli(system, user, history=None, timeout=120):
     prompt = "\n\n".join(parts)
     # run in a neutral cwd so it doesn't load this repo's CLAUDE.md / project context
     proc = subprocess.run(
-        ["claude", "-p", prompt], capture_output=True, text=True,
+        _cli_cmd(prompt), capture_output=True, text=True,
         timeout=timeout, cwd=tempfile.gettempdir(),
     )
     out = (proc.stdout or "").strip()
+    # a quota notice is NOT an answer — raise so the chain degrades honestly
+    _quota_check(out)
+    _quota_check((proc.stderr or "").strip())
+    if proc.returncode != 0:
+        raise AllProvidersFailed(
+            f"claude cli exit {proc.returncode}: {(proc.stderr or '')[-200:]}")
     if not out:
         raise AllProvidersFailed(f"claude cli empty: {proc.stderr[-200:]}")
     return out
+
+
+_STREAM_HOLDBACK = 160  # chars withheld until we know the reply isn't a quota notice
 
 
 def claude_cli_stream(system, user, history=None):
@@ -71,6 +129,8 @@ def claude_cli_stream(system, user, history=None):
     Streaming variant of claude_cli: yields text deltas as the model generates
     (--output-format stream-json --include-partial-messages). Falls back to one
     final chunk if the CLI version emits no partial deltas. Raises on no output.
+    The first ~160 chars are buffered so a quota/limit notice (always short) is
+    raised as ClaudeQuotaError instead of streamed to the speaker.
     """
     parts = [system]
     for m in (history or []):
@@ -78,13 +138,15 @@ def claude_cli_stream(system, user, history=None):
     parts.append(f"USER: {user}")
     prompt = "\n\n".join(parts)
     proc = subprocess.Popen(
-        ["claude", "-p", prompt, "--output-format", "stream-json",
-         "--include-partial-messages", "--verbose"],
+        _cli_cmd(prompt, ["--output-format", "stream-json",
+                          "--include-partial-messages", "--verbose"]),
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         cwd=tempfile.gettempdir(),
     )
     yielded = False
     result_text = ""
+    buffer = ""       # held-back head of the reply (quota-notice guard)
+    flushed = False
     try:
         for line in proc.stdout:
             line = line.strip()
@@ -99,8 +161,16 @@ def claude_cli_stream(system, user, history=None):
                 if ev.get("type") == "content_block_delta":
                     delta = ev.get("delta") or {}
                     if delta.get("type") == "text_delta" and delta.get("text"):
-                        yielded = True
-                        yield delta["text"]
+                        if flushed:
+                            yielded = True
+                            yield delta["text"]
+                        else:
+                            buffer += delta["text"]
+                            _quota_check(buffer)
+                            if len(buffer) >= _STREAM_HOLDBACK:
+                                flushed, yielded = True, True
+                                yield buffer
+                                buffer = ""
             elif obj.get("type") == "result":
                 result_text = (obj.get("result") or "").strip()
     finally:
@@ -108,11 +178,166 @@ def claude_cli_stream(system, user, history=None):
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+    stderr_txt = ""
+    if proc.returncode:
+        stderr_txt = (proc.stderr.read() if proc.stderr else "") or ""
+    # a quota notice may land as the buffered head, the final result, or stderr
+    _quota_check(buffer or result_text)
+    _quota_check(stderr_txt)
+    if buffer:  # short reply that never reached the flush threshold
+        yielded = True
+        yield buffer
     if not yielded:
         if not result_text:
-            err = (proc.stderr.read() if proc.stderr else "") or ""
-            raise AllProvidersFailed(f"claude cli stream empty: {err[-200:]}")
+            raise AllProvidersFailed(f"claude cli stream empty: {stderr_txt[-200:]}")
         yield result_text
+
+
+def _think_cli_cmd(prompt, extra=None):
+    """Like _cli_cmd but uses `think_model` (heavier tier for reasoning)."""
+    if os.environ.get("CLAW_FAKE_QUOTA"):
+        raise ClaudeQuotaError(
+            "You've hit your session limit (CLAW_FAKE_QUOTA test hook) · resets 4:50am",
+            reset="4:50am")
+    model = config.get("think_model") or config.get("cli_model", "sonnet")
+    cmd = ["claude", "-p", prompt, "--model", str(model)]
+    return cmd + (extra or [])
+
+
+def _think_cli_extra():
+    """Tool + directory grants for think-mode agentic reads."""
+    tools = str(config.get("think_tools", "Read,WebSearch"))
+    extra = ["--allowedTools", tools, "--permission-mode", "bypassPermissions"]
+    vault = config.load().get("vault_path")
+    if vault:
+        extra += ["--add-dir", os.path.expanduser(vault)]
+    return extra
+
+
+def claude_cli_think(system, user, history=None, timeout=None):
+    """
+    Think-mode CLI call: heavier model + Read/WebSearch tools, longer budget.
+    Subscription auth — no API key.
+    """
+    timeout = timeout or int(config.get("think_timeout", 120))
+    parts = [system]
+    for m in (history or []):
+        parts.append(f"{m['role'].upper()}: {m['content']}")
+    parts.append(f"USER: {user}")
+    prompt = "\n\n".join(parts)
+    proc = subprocess.run(
+        _think_cli_cmd(prompt, _think_cli_extra()),
+        capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
+    )
+    out = (proc.stdout or "").strip()
+    _quota_check(out)
+    _quota_check((proc.stderr or "").strip())
+    if proc.returncode != 0:
+        raise AllProvidersFailed(
+            f"claude think exit {proc.returncode}: {(proc.stderr or '')[-200:]}")
+    if not out:
+        raise AllProvidersFailed(f"claude think empty: {proc.stderr[-200:]}")
+    return out
+
+
+def claude_cli_think_stream(system, user, history=None):
+    """Streaming think-mode — same tools/model as claude_cli_think."""
+    parts = [system]
+    for m in (history or []):
+        parts.append(f"{m['role'].upper()}: {m['content']}")
+    parts.append(f"USER: {user}")
+    prompt = "\n\n".join(parts)
+    stream_extra = ["--output-format", "stream-json",
+                    "--include-partial-messages", "--verbose"] + _think_cli_extra()
+    proc = subprocess.Popen(
+        _think_cli_cmd(prompt, stream_extra),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        cwd=tempfile.gettempdir(),
+    )
+    yielded = False
+    result_text = ""
+    buffer = ""
+    flushed = False
+    try:
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("type") == "stream_event":
+                ev = obj.get("event") or {}
+                if ev.get("type") == "content_block_delta":
+                    delta = ev.get("delta") or {}
+                    if delta.get("type") == "text_delta" and delta.get("text"):
+                        if flushed:
+                            yielded = True
+                            yield delta["text"]
+                        else:
+                            buffer += delta["text"]
+                            _quota_check(buffer)
+                            if len(buffer) >= _STREAM_HOLDBACK:
+                                flushed, yielded = True, True
+                                yield buffer
+                                buffer = ""
+            elif obj.get("type") == "result":
+                result_text = (obj.get("result") or "").strip()
+    finally:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    stderr_txt = ""
+    if proc.returncode:
+        stderr_txt = (proc.stderr.read() if proc.stderr else "") or ""
+    _quota_check(buffer or result_text)
+    _quota_check(stderr_txt)
+    if buffer:
+        yielded = True
+        yield buffer
+    if not yielded:
+        if not result_text:
+            raise AllProvidersFailed(f"claude think stream empty: {stderr_txt[-200:]}")
+        yield result_text
+
+
+def think(system, user, history=None, timeout=None):
+    """
+    Think-mode completion. CLI+tools first; on failure inject Brave hits and
+    fall back to the keyed chain (same as chat, longer timeout).
+    """
+    timeout = timeout or int(config.get("think_timeout", 120))
+    if config.get("prefer_claude_cli", False):
+        try:
+            return claude_cli_think(system, user, history=history, timeout=timeout)
+        except ClaudeQuotaError:
+            raise
+        except Exception:
+            pass
+    # degraded think: web-grounded chat without tools
+    hits = brave_search(user)
+    if hits:
+        sources = "\n".join(
+            f"[{i+1}] {h['title']} — {h['url']}\n{h['description']}"
+            for i, h in enumerate(hits)
+        )
+        system = system + "\n\nWeb results (cite as [n]):\n" + sources
+    return chat(system, user, history=history, timeout=timeout)
+
+
+def think_stream(system, user, history=None):
+    """Streaming think — CLI stream when available, else one blocking chunk."""
+    if config.get("prefer_claude_cli", False):
+        try:
+            yield from claude_cli_think_stream(system, user, history=history)
+            return
+        except ClaudeQuotaError:
+            raise
+        except Exception:
+            pass
+    yield think(system, user, history=history)
 
 
 def chat_stream(system, user, history=None):
@@ -126,7 +351,9 @@ def chat_stream(system, user, history=None):
             yield from claude_cli_stream(system, user, history=history)
             return
         except Exception:
-            pass  # fall back to the blocking path below
+            # includes ClaudeQuotaError: chat() below runs the keyed chain and
+            # re-raises the quota error only if EVERYTHING else is dry too.
+            pass
     yield chat(system, user, history=history)
 
 
@@ -138,11 +365,14 @@ def chat(system, user, timeout=60, history=None):
     """
     # When keys are dead/dry, skip the keyed chain entirely (avoids ~30s of timeouts)
     # and run straight on the Claude subscription via the CLI.
+    quota = None  # remembered so a dry subscription surfaces honestly at the end
     if config.get("prefer_claude_cli", False):
         try:
             return claude_cli(system, user, history=history)
+        except ClaudeQuotaError as e:
+            quota = e   # subscription is out of quota -> try keyed providers below
         except Exception:
-            pass  # subscription path failed -> try keyed providers below
+            pass        # subscription path failed -> try keyed providers below
 
     messages = [{"role": "system", "content": system}]
     if history:
@@ -156,11 +386,17 @@ def chat(system, user, timeout=60, history=None):
             errors.append(f"{name}: {type(e).__name__} {str(e)[:80]}")
             continue
     # all keyed providers failed (e.g. expired keys) -> use the Claude subscription
-    if config.get("claude_cli_fallback", True):
+    if quota is None and config.get("claude_cli_fallback", True):
         try:
             return claude_cli(system, user, history=history)
+        except ClaudeQuotaError as e:
+            quota = e
         except Exception as e:
             errors.append(f"claude-cli: {type(e).__name__} {str(e)[:80]}")
+    if quota is not None:
+        # EVERYTHING is dry and the subscription hit its limit — propagate the
+        # quota error so the router can speak one honest sentence about it.
+        raise quota
     raise AllProvidersFailed("; ".join(errors) or "no providers configured")
 
 
@@ -191,14 +427,15 @@ def claude_cli_vision(system, user, image_path, timeout=150):
     No-key vision: the `claude` CLI reads the screenshot via its Read tool and answers,
     using the Claude subscription. Slower (~10-15s, agentic read) but no API key needed.
     """
-    import os
     prompt = f"{system}\n\nImage file to look at: {image_path}\n\n{user}"
     proc = subprocess.run(
-        ["claude", "-p", prompt, "--allowedTools", "Read",
-         "--permission-mode", "bypassPermissions", "--add-dir", os.path.dirname(image_path)],
+        _cli_cmd(prompt, ["--allowedTools", "Read", "--permission-mode",
+                          "bypassPermissions", "--add-dir", os.path.dirname(image_path)]),
         capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
     )
     out = (proc.stdout or "").strip()
+    _quota_check(out)
+    _quota_check((proc.stderr or "").strip())
     if not out:
         raise AllProvidersFailed(f"claude cli vision empty: {proc.stderr[-200:]}")
     return out

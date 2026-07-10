@@ -118,6 +118,25 @@ def capture_fact(text, tags=None):
     )
 
 
+def note_date(path):
+    """
+    A note's date for recency reasoning in recall context: frontmatter
+    `created:`/`date:` when present, else the file's mtime. '' when unknown —
+    supermemory hits sometimes carry no path.
+    """
+    if not path:
+        return ""
+    try:
+        p = pathlib.Path(path)
+        head = p.read_text(errors="ignore")[:600]
+        m = re.search(r"^(?:created|date):\s*(\d{4}-\d{2}-\d{2})", head, re.MULTILINE)
+        if m:
+            return m.group(1)
+        return datetime.date.fromtimestamp(p.stat().st_mtime).isoformat()
+    except Exception:
+        return ""
+
+
 def read_note(path, max_chars=1200):
     """Return a note's body text (frontmatter stripped), capped."""
     try:
@@ -128,10 +147,11 @@ def read_note(path, max_chars=1200):
     return text.strip()[:max_chars]
 
 
-def context_block(query, limit=4, per_note=900):
+def context_block(query, limit=5, per_note=900):
     """
     Build a grounded context block from the user's own notes for the recall lane.
-    Returns (block_text, [titles]) — empty block if nothing relevant.
+    Returns (block_text, [titles]) — empty block if nothing relevant. Each note
+    header carries its date (frontmatter or mtime) for recency reasoning.
     """
     try:
         from . import memory_backend
@@ -147,7 +167,9 @@ def context_block(query, limit=4, per_note=900):
         body = read_note(h["path"], max_chars=per_note) if h.get("path") else ""
         body = body or (h.get("snippet") or "")
         if body:
-            chunks.append(f"### {h['title']}\n{body}")
+            date = note_date(h.get("path"))
+            when = f" ({date})" if date else ""
+            chunks.append(f"### {h['title']}{when}\n{body}")
             titles.append(h["title"])
     return "\n\n".join(chunks), titles
 

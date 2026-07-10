@@ -21,6 +21,7 @@ Everything is grounded in personal context and persists research to Obsidian.
 """
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -135,6 +136,10 @@ async def listen(
         def _ndjson():
             try:
                 yield _line({"type": "transcript", "transcript": transcript})
+                if router.classify(transcript) == "think":
+                    yield _line({"type": "meta",
+                                 "think_ack": config.get("think_ack",
+                                                         "Let me think about that.")})
                 try:
                     for kind, payload in router.answer_stream(
                             transcript, save=save, image_path=image_path, history=hist):
@@ -193,31 +198,140 @@ def _content_text(content):
     return "" if content is None else str(content)
 
 
-def _bridge_completion(body):
-    """Run one chat completion through fast.claude_cli. Returns the answer text."""
+def _strip_fences(text):
+    """Drop a wrapping markdown code fence — claude often fences JSON replies."""
+    t = text.strip()
+    if t.startswith("```"):
+        t = re.sub(r"^```[a-zA-Z]*\s*", "", t)
+        t = re.sub(r"\s*```$", "", t)
+    return t.strip()
+
+
+def _flatten_convo(messages):
+    """OpenAI messages (incl. tool-call turns) -> (system_parts, text convo)."""
     system_parts, convo = [], []
-    for m in body.get("messages") or []:
+    for m in messages or []:
+        role = m.get("role", "user")
         text = _content_text(m.get("content"))
-        if m.get("role") == "system":
+        if role == "system":
             system_parts.append(text)
+        elif role == "assistant" and m.get("tool_calls"):
+            calls = "; ".join(
+                f"{(c.get('function') or {}).get('name')}"
+                f"({(c.get('function') or {}).get('arguments', '{}')})"
+                for c in m["tool_calls"])
+            joined = (text + "\n" if text else "") + f"[called tools: {calls}]"
+            convo.append({"role": "assistant", "content": joined})
+        elif role == "tool":
+            convo.append({"role": "user",
+                          "content": f"[tool result {m.get('tool_call_id', '')}]: {text}"})
         else:
-            convo.append({"role": m.get("role", "user"), "content": text})
-    # JSON mode: clients (e.g. supermemory's memory agent) may demand structured
-    # output — the CLI has no response_format switch, so instruct instead.
+            convo.append({"role": role, "content": text})
+    return system_parts, convo
+
+
+_TOOL_META_KEYS = ("name", "tool", "function", "arguments", "args", "parameters",
+                   "description", "type", "id")
+
+
+def _parse_tool_calls(reply):
+    """
+    Claude's JSON tool-call reply -> OpenAI tool_calls list, or None.
+    Tolerant of the shapes claude actually produces: fenced JSON, prose before
+    the JSON, several arrays concatenated (first one wins), and arguments
+    inlined at the top level ({"name": X, "query": ...}).
+    """
+    t = _strip_fences(reply)
+    starts = [i for i in (t.find("["), t.find("{")) if i >= 0]
+    if not starts:
+        return None
+    try:
+        data, _ = json.JSONDecoder().raw_decode(t[min(starts):])
+    except Exception:
+        return None
+    items = data if isinstance(data, list) else [data]
+    calls = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        fn = item.get("function") or {}
+        name = item.get("name") or item.get("tool") or fn.get("name")
+        if not name:
+            return None
+        args = item.get("arguments", item.get("args",
+                        item.get("parameters", fn.get("arguments", None))))
+        if args is None:
+            # loose shape: argument fields sit beside "name"
+            args = {k: v for k, v in item.items() if k not in _TOOL_META_KEYS}
+        if not isinstance(args, str):
+            args = json.dumps(args)
+        calls.append({"id": f"call_{uuid.uuid4().hex[:16]}", "type": "function",
+                      "function": {"name": name, "arguments": args}})
+    return calls or None
+
+
+def _bridge_completion(body):
+    """
+    Run one chat completion through fast.claude_cli.
+    Returns (content, tool_calls) — exactly one is non-None.
+    Tool calling (what supermemory's memory agent actually uses — it sends
+    `tools`, not response_format) is emulated: the tool schemas ride in the
+    system prompt, claude answers with a JSON array of calls, and we translate
+    that back into OpenAI `tool_calls`.
+    """
+    system_parts, convo = _flatten_convo(body.get("messages"))
+
+    tools = body.get("tools") or []
+    if tools:
+        specs = [{"name": (t.get("function") or t).get("name"),
+                  "description": (t.get("function") or t).get("description", ""),
+                  "parameters": (t.get("function") or t).get("parameters", {})}
+                 for t in tools]
+        instr = (
+            "You can call the tools listed below. To call tools, output EXACTLY ONE "
+            "JSON array and nothing else — no prose before or after, no code fences, "
+            "never two arrays. Each element must nest its fields under \"arguments\": "
+            '[{"name": "<tool>", "arguments": {"<param>": <value>}}]. '
+            "If no tool call is needed, respond with plain text.\n"
+            "TOOLS:\n" + json.dumps(specs)
+        )
+        tc = body.get("tool_choice")
+        if isinstance(tc, dict) and (tc.get("function") or {}).get("name"):
+            instr += f"\nYou MUST call the tool named {tc['function']['name']}."
+        elif tc == "required":
+            instr += "\nYou MUST call at least one tool."
+        system_parts.append(instr)
+
+    # JSON mode: the CLI has no response_format switch, so instruct instead.
     rf = body.get("response_format") or {}
-    if rf.get("type") in ("json_object", "json_schema"):
-        instr = ("Respond with ONLY valid JSON — no prose, no markdown, no code fences.")
+    json_mode = rf.get("type") in ("json_object", "json_schema")
+    if json_mode:
+        instr = "Respond with ONLY valid JSON — no prose, no markdown, no code fences."
         schema = (rf.get("json_schema") or {}).get("schema")
         if schema:
             instr += "\nThe JSON must conform to this JSON Schema:\n" + json.dumps(schema)
         system_parts.append(instr)
+
     system = "\n\n".join(p for p in system_parts if p) or "You are a helpful assistant."
     user = convo[-1]["content"] if convo else ""
     history = convo[:-1] or None
-    return fast.claude_cli(system, user, history=history)
+    # generous timeout: bridge clients (supermemory's memory agent) send long
+    # multi-chunk prompts that overrun the voice path's default subprocess cap
+    reply = fast.claude_cli(system, user, history=history, timeout=300)
+
+    if tools:
+        calls = _parse_tool_calls(reply)
+        if calls:
+            return None, calls
+        print(f"[claw] /v1 bridge: tools offered but reply is prose: "
+              f"{reply[:220]!r}", flush=True)
+    return (_strip_fences(reply) if json_mode else reply), None
 
 
-def _completion_json(model, content):
+def _completion_json(model, content, tool_calls=None):
+    message = {"role": "assistant", "content": content}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
     return {
         "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
         "object": "chat.completion",
@@ -225,8 +339,8 @@ def _completion_json(model, content):
         "model": model,
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant", "content": content},
-            "finish_reason": "stop",
+            "message": message,
+            "finish_reason": "tool_calls" if tool_calls else "stop",
         }],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     }
@@ -244,12 +358,25 @@ async def chat_completions(request: Request):
     except Exception:
         return JSONResponse({"error": {"message": "invalid JSON body"}}, status_code=400)
     model = body.get("model") or "claude-local"
+    msgs = body.get("messages") or []
+    print(f"[claw] /v1 bridge req: model={model} stream={bool(body.get('stream'))} "
+          f"msgs={len(msgs)} chars={sum(len(str(m.get('content') or '')) for m in msgs)} "
+          f"rf={(body.get('response_format') or {}).get('type')} "
+          f"tools={len(body.get('tools') or [])}", flush=True)
     try:
         # claude_cli is a blocking subprocess call — keep it off the event loop
-        content = await run_in_threadpool(_bridge_completion, body)
+        content, tool_calls = await run_in_threadpool(_bridge_completion, body)
     except Exception as e:
+        # log it: bridge clients (memory agent) swallow errors silently, and a
+        # quiet 500 here is how the supermemory index rotted unnoticed pre-B2
+        print(f"[claw] /v1 bridge error: {type(e).__name__}: {str(e)[:300]}")
         return JSONResponse({"error": {"message": f"{type(e).__name__}: {e}"}},
                             status_code=500)
+
+    if tool_calls:
+        print(f"[claw] /v1 bridge -> {len(tool_calls)} tool call(s): "
+              f"{[c['function']['name'] for c in tool_calls]}", flush=True)
+        return _completion_json(model, None, tool_calls)
 
     if body.get("stream"):
         cid = f"chatcmpl-{uuid.uuid4().hex[:24]}"

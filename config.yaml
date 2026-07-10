@@ -24,6 +24,9 @@ context_max_chars: 6000                      # cap injected context size
 # key has credit. claude_cli_fallback still rescues you if a key fails mid-call.
 prefer_claude_cli: true
 claude_cli_fallback: true
+# CLI model tier for voice replies — sonnet balances speed/quality; config-driven,
+# never hardcode. Passed as `--model` to every `claude` CLI invocation (core/fast.py).
+cli_model: sonnet
 
 # Provider fallback chain — all OpenAI-compatible. Claw tries each in order until
 # one answers, so a capped/dead provider never takes the assistant down.
@@ -85,6 +88,24 @@ guide_triggers:
   - how do i
   - show me how
   - help me learn
+
+# Think lane: deeper reasoning with CLI tools (Read/WebSearch), ~10–30s, streamed.
+# Checked after guide, before agent/research — "research X" still hits research.
+think_triggers:
+  - think about
+  - think through
+  - figure out
+  - figure out why
+  - help me understand
+  - help me understand why
+  - look into why
+  - look into how
+  - work out why
+  - dig into why
+think_model: opus                        # heavier tier for reasoning (CLI --model)
+think_timeout: 120                       # seconds — think lane hard cap
+think_tools: "Read,WebSearch"            # claude CLI --allowedTools
+think_ack: "Let me think about that."    # spoken immediately when think lane fires
 
 # Agent status: "what are my agents doing?" — spoken summary of the background
 # job registry instead of a new agent/recall run:

@@ -3,6 +3,8 @@ Pluggable memory index behind a tiny interface:
 
   index_note(title, body, tags, path)          -> add/update a note in the index
   query(text, k) -> [{title, snippet, score, path}]
+  document_status(doc_id)                      -> ingest status ("done"/"failed"/…)
+  delete_document(doc_id)                      -> purge a failed ingest
 
 Backends:
   * VaultBackend       — today's keyword scan over the Obsidian vault (no deps).
@@ -32,6 +34,12 @@ class VaultBackend:
 
     def index_note(self, title, body, tags, path):
         return None  # the note already lives in the vault; nothing to do
+
+    def document_status(self, doc_id):
+        return None  # no remote index -> nothing to confirm
+
+    def delete_document(self, doc_id):
+        return False
 
     def query(self, text, k=5):
         from . import memory  # late import: memory <-> backend are cross-wired
@@ -79,11 +87,47 @@ class SupermemoryBackend:
         except Exception:
             return None  # indexing is best-effort; the vault copy always exists
 
+    def document_status(self, doc_id):
+        """
+        Ingestion status of one document (GET /v3/documents/{id}) — the backfill
+        confirmation pass promotes a note to done only after supermemory actually
+        ingested it. Returns the status string ("done", "queued", "failed", …),
+        "missing" on 404, or None when the server is unreachable.
+        """
+        if not doc_id:
+            return None
+        try:
+            r = requests.get(
+                self._url("supermemory_add_path", "/v3/documents") + f"/{doc_id}",
+                headers=self._headers(), timeout=_TIMEOUT,
+            )
+            if r.status_code == 404:
+                return "missing"
+            r.raise_for_status()
+            return (r.json() or {}).get("status") or "unknown"
+        except Exception:
+            return None  # unreachable -> the caller keeps the doc pending
+
+    def delete_document(self, doc_id):
+        """Delete a document (purge a failed ingest before re-indexing). Best-effort."""
+        if not doc_id:
+            return False
+        try:
+            r = requests.delete(
+                self._url("supermemory_add_path", "/v3/documents") + f"/{doc_id}",
+                headers=self._headers(), timeout=_TIMEOUT,
+            )
+            return r.ok or r.status_code == 404  # already gone counts as deleted
+        except Exception:
+            return False
+
     def query(self, text, k=5):
         try:
             r = requests.post(
                 self._url("supermemory_search_path", "/v3/search"),
-                json={"q": text, "limit": k, "containerTag": _CONTAINER_TAG},
+                # NB: /v3/documents takes singular containerTag, but /v3/search
+                # silently matches nothing unless given the PLURAL array form.
+                json={"q": text, "limit": k, "containerTags": [_CONTAINER_TAG]},
                 headers=self._headers(), timeout=_TIMEOUT,
             )
             r.raise_for_status()

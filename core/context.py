@@ -36,20 +36,25 @@ def system_prompt(query=None):
     cap = c.get("context_max_chars", 6000)
     parts = [
         "You are Claw, Abhijeeth's personal voice copilot. Terse, direct, opinionated. "
-        "Answer for speech: concise, no markdown headers, no filler. "
+        "Answer for speech: concise, no markdown headers, no filler. Never use emojis. "
         "You already know him from the profile below — never ask who he is.",
         _seed()[:cap],
     ]
     if query:
         try:
             from . import memory_backend
-            notes = memory_backend.get_backend().query(query, k=3)
+            notes = memory_backend.get_backend().query(query, k=5)
         except Exception:
-            notes = memory.search(query, limit=3)  # today's behavior, no matter what
+            notes = memory.search(query, limit=5)  # today's behavior, no matter what
         if notes:
-            recall = "\n".join(
-                f"- [[{n['title']}]]: {n['snippet']}" for n in notes
-            )
+            # each snippet is dated (frontmatter or mtime) so the model can
+            # reason about recency ("my latest…", "back in June…")
+            lines = []
+            for n in notes:
+                date = memory.note_date(n.get("path"))
+                when = f" ({date})" if date else ""
+                lines.append(f"- [[{n['title']}]]{when}: {n['snippet']}")
+            recall = "\n".join(lines)
             parts.append(
                 "Relevant notes from his Obsidian vault (use if helpful):\n" + recall
             )

@@ -100,6 +100,11 @@ A research request lands as a linked markdown note under `~/Documents/Winterfell
   (`core/creds.py`) — `OPENROUTER_API_KEY`, `NOVITA_API_KEY`, … per the `llm_chain`
   in `config.yaml`, plus `BRAVE_API_KEY` for research. Any one live key in the chain
   is enough; `prefer_claude_cli: true` runs keyless on the local Claude subscription.
+- **CLI model**: `cli_model` (default `sonnet`) pins the model tier for every
+  `claude` CLI call, so voice replies never ride the CLI's default. When the
+  subscription hits its usage limit, Claw degrades down the provider chain and —
+  only if everything is dry — speaks one honest "out of Claude quota" sentence
+  instead of reading the limit notice aloud.
 - **Voice**: `tts.voice` / `tts.rate`; STT model under `stt.model`.
 
 ## Roadmap

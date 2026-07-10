@@ -203,18 +203,18 @@ Decisions (made now so implementation is mechanical):
 Phases are ordered so each ships something usable. A- and B-phases alternate
 (parallel tracks); within a phase, tasks are ordered.
 
-### Phase B1 — Honest brain (small, do first)
-- [ ] Pin CLI model via `cli_model` in `config.yaml`; thread through `fast.claude_cli` / `claude_cli_stream` / `claude_cli_vision`
-- [ ] Quota/limit detection → raise → degrade chain → honest spoken error
-- [ ] Emoji + `SUMMARY:` strip in `core/tts.py`; "no emojis" in base prompt
-- [ ] Verify: curl `/ask` under simulated quota failure; hear honest error
+### Phase B1 — Honest brain (small, do first) — shipped 2026-07-09
+- [x] Pin CLI model via `cli_model` in `config.yaml`; thread through `fast.claude_cli` / `claude_cli_stream` / `claude_cli_vision` (shared `_cli_cmd` helper)
+- [x] Quota/limit detection → raise `ClaudeQuotaError` → degrade chain → honest spoken error (reset time included when captured; `CLAW_FAKE_QUOTA=1` test hook)
+- [x] Emoji + `SUMMARY:` strip in `core/tts.py` (`clean_for_speech`); "Never use emojis." in base prompt
+- [x] Verify: curl `/ask` under simulated quota failure; hear honest error
 - Exit: no error text is ever spoken as an answer
 
-### Phase B2 — Memory that works
-- [ ] Backfill state honesty (hash recorded only on confirmed ingest; failed docs retried by the 30-min re-sync)
-- [ ] One-time repair: clear state file, re-backfill, `/v3/search` smoke test
-- [ ] Recall grounding: 5 snippets + dates (`core/context.py`)
-- [ ] Closes M6 "periodic re-sync" + supersedes M6 key task (keyless local server)
+### Phase B2 — Memory that works — shipped 2026-07-09
+- [x] Backfill state honesty (hash recorded only on confirmed ingest — pending entries polled via GET /v3/documents/{id} by backfill + the 30-min re-sync; failed docs deleted and retried)
+- [x] One-time repair: cleared state file, purged the failed docs, re-backfilled the vault, `/v3/search` smoke test
+- [x] Recall grounding: 5 snippets + dates (`core/context.py` + `core/memory.py context_block`)
+- [x] Closes M6 "periodic re-sync" + supersedes M6 key task (keyless local server)
 - Exit: "what do you remember about X" answers from semantically-related notes
 
 ### Phase A1 — Onboarding (the HeyClicky moment)
@@ -230,9 +230,10 @@ Phases are ordered so each ships something usable. A- and B-phases alternate
 - [x] Menu-bar status pill in `tray.ts` (`● Listening / ◌ Thinking / ◍ Speaking / ○ Offline`, empty when idle; rides the `buddy:set-state` relay + claw:health)
 - Exit: a new user triggers 3+ lanes in their first session without instructions
 
-### Phase B3 — Think mode + routing
-- [ ] `think` lane: CLI with Read/WebSearch tools, 15-30s budget, spoken ack first
-- [ ] `llama-server` tie-breaker classification for triggerless queries
+### Phase B3 — Think mode + routing — shipped 2026-07-09 (llama tie-breaker deferred)
+- [x] `think` lane: CLI with Read/WebSearch tools (`think_model`, `think_timeout` in config), spoken ack via NDJSON `meta.think_ack`
+- [x] `core/think.py` agent-playbook discipline + streaming through `/listen stream=true`
+- [ ] `llama-server` tie-breaker classification for triggerless queries (deferred — needs core↔Electron port contract)
 - [ ] Optional transcript readback guard (config-gated)
 - Exit: "look into why my build is failing" gives a tool-grounded answer, narrated
 
