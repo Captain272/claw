@@ -72,7 +72,64 @@ def classify(query):
     for trig in c.get("research_triggers", []):
         if trig in low:
             return "research"
+    # no trigger matched: for longer queries, let the local llama-server break
+    # the tie (config `lane_classifier_url`; silently skipped when off/down)
+    if len(low.split()) > 6:
+        picked = _llm_tiebreak(query)
+        if picked:
+            return picked
     return "fast"
+
+
+_CONFUSED_RE = re.compile(
+    r"^(i'?m not sure (what|i understand)|i don'?t (understand|follow)|"
+    r"could you (clarify|rephrase|repeat)|sorry,? (i|what)|what do you mean)",
+    re.IGNORECASE,
+)
+
+
+def _readback_speak(query, speak_txt):
+    """
+    STT correction loop (config-gated, off by default): when the reply opens
+    with a confusion signal, prepend the transcript readback so the user hears
+    what Claw thought they said ("Vot is 2 plus 2" mishears become audible).
+    """
+    if config.get("stt_readback") and _CONFUSED_RE.match(speak_txt.strip()):
+        return f"You asked: {query}. {speak_txt}"
+    return speak_txt
+
+
+def _llm_tiebreak(query):
+    """
+    One-token lane classification via the local llama-server (zero cloud,
+    ~100ms) for triggerless queries. Disabled unless `lane_classifier_url` is
+    set; skips silently when the server isn't up — keyword result stands.
+    """
+    url = config.get("lane_classifier_url")
+    if not url:
+        return None
+    lanes = ("recall", "guide", "think", "agent", "research", "fast")
+    try:
+        import requests
+        r = requests.post(
+            str(url).rstrip("/") + "/v1/chat/completions",
+            json={"model": "local", "max_tokens": 4, "temperature": 0,
+                  "messages": [
+                      {"role": "system", "content":
+                       "Classify the user's voice query into exactly one lane. "
+                       "Reply with only the lane word.\nLanes: recall (asks about "
+                       "their own saved notes/decisions), guide (wants a walkthrough "
+                       "of software on screen), think (wants deep reasoning or an "
+                       "investigation), agent (wants an action performed: send/"
+                       "schedule/automate), research (wants current web facts), "
+                       "fast (everything else)."},
+                      {"role": "user", "content": query}]},
+            timeout=1.0)
+        word = (r.json()["choices"][0]["message"]["content"]
+                .strip().lower().split()[0].strip(".,!"))
+        return word if word in lanes else None
+    except Exception:
+        return None
 
 
 def _title_from(query):
@@ -144,7 +201,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
                 "reference earlier turns when relevant, and don't repeat yourself.")
     try:
         full = fast.chat(system=sys, user=query, history=history)
-        return {"route": "fast", "answer": full, "speak": _split_summary(full)[1],
+        return {"route": "fast", "answer": full,
+                "speak": _readback_speak(query, _split_summary(full)[1]),
                 "note_path": None}
     except fast.ClaudeQuotaError as e:
         return _quota_reply(e)  # everything (CLI + keyed chain) is dry — say so
@@ -179,6 +237,10 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
             sys += ("\n\nThis is an ongoing spoken conversation — keep replies short and natural, "
                     "reference earlier turns when relevant, and don't repeat yourself.")
     chunks = []
+    if resolved == "think":
+        # immediate ack — the tool run takes 10-30s; the client speaks this
+        # sentence right away (it is not part of the final answer text)
+        yield ("delta", str(config.get("think_ack", "Let me think about that.")) + " ")
     stream_fn = fast.think_stream if resolved == "think" else fast.chat_stream
     try:
         for delta in stream_fn(system=sys, user=query, history=history):
@@ -193,12 +255,13 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
     full = "".join(chunks).strip()
     if not full:
         if resolved == "think":
-            yield ("final", _think(query, history=history))
+            yield ("final", _think(query, history=history, ack=False))
         else:
             yield ("final", _research(query, save, route_label="fast->research-fallback"))
         return
     yield ("final", {"route": resolved, "answer": full,
-                     "speak": _split_summary(full)[1], "note_path": None})
+                     "speak": _readback_speak(query, _split_summary(full)[1]),
+                     "note_path": None})
 
 
 _CAPTURE_STRIP = re.compile(
@@ -332,12 +395,19 @@ def _guide(query, image_path=None):
             "point": point}
 
 
-def _think(query, history=None):
+def _think(query, history=None, ack=True):
     """
     Think lane — agentic reasoning via the CLI (Read/WebSearch tools), 10–30s.
-    Falls back to web-grounded chat if tools fail. Immediate ack is spoken by
-    the client when it sees route=think on the final payload.
+    Falls back to web-grounded chat if tools fail. The ack is spoken server-side
+    immediately (blocking callers: hotkey trigger, in-process companion); the
+    streaming path yields it as the first delta instead.
     """
+    if ack:
+        from . import tts
+        try:
+            tts.speak(str(config.get("think_ack", "Let me think about that.")))
+        except Exception:
+            pass
     sys = think.system_prompt(query)
     if history:
         sys += ("\n\nThis is an ongoing spoken conversation — reference earlier "

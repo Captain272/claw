@@ -107,6 +107,16 @@ think_timeout: 120                       # seconds — think lane hard cap
 think_tools: "Read,WebSearch"            # claude CLI --allowedTools
 think_ack: "Let me think about that."    # spoken immediately when think lane fires
 
+# Routing tie-breaker: when NO keyword trigger matches and the query is >6 words,
+# ask a local llama-server (voice-app bundles one) for a one-token lane pick.
+# Empty = off. Point at the server to enable, e.g. "http://127.0.0.1:8080".
+# Silently skipped when the server is down — keyword routing stands.
+lane_classifier_url: ""
+
+# STT correction loop (off by default): when a reply opens with a confusion
+# signal, prepend "You asked: <transcript>" so mishears are audible.
+stt_readback: false
+
 # Agent status: "what are my agents doing?" — spoken summary of the background
 # job registry instead of a new agent/recall run:
 agent_status_triggers:
