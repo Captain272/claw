@@ -554,26 +554,31 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       </p>
 
       {/* transcript */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto rounded-xl bg-surface-2 border border-border p-4 mb-4 min-h-[220px] space-y-3">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto flex flex-col rounded-xl bg-surface-2 border border-border p-4 mb-3 min-h-[140px]">
         {turns.length === 0 && !running && (
-          <div className="h-full flex items-center justify-center text-[13px] text-ink-35">
+          <div className="flex-1 flex items-center justify-center text-[13px] text-ink-35">
             Press the button (or Cmd+D) and say something.
           </div>
         )}
-        {turns.map((t, i) => (
-          <div key={i} className={`flex ${t.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-[13px] leading-snug ${
-              t.role === 'user' ? 'bg-ink text-white' : 'bg-cream border border-border text-ink'}`}>
-              {t.text}
-              {t.role === 'claw' && t.route && (
-                <span className="ml-2 text-[9px] uppercase tracking-wide text-ink-35">{t.route}</span>
-              )}
+        {/* mt-auto bottom-anchors the thread (iMessage-style) so a two-line
+            exchange sits just above the mic bar instead of stranding a big empty
+            box under it. Unlike justify-end, this doesn't clip once it overflows. */}
+        <div className="mt-auto space-y-3">
+          {turns.map((t, i) => (
+            <div key={i} className={`flex ${t.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-[13px] leading-snug ${
+                t.role === 'user' ? 'bg-ink text-white' : 'bg-cream border border-border text-ink'}`}>
+                {t.text}
+                {t.role === 'claw' && t.route && (
+                  <span className="ml-2 text-[9px] uppercase tracking-wide text-ink-35">{t.route}</span>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
-        {status === 'thinking' && (
-          <div className="flex justify-start"><div className="px-3 py-2 rounded-2xl bg-cream border border-border text-ink-35 text-[13px]">…</div></div>
-        )}
+          ))}
+          {status === 'thinking' && (
+            <div className="flex justify-start"><div className="px-3 py-2 rounded-2xl bg-cream border border-border text-ink-35 text-[13px]">…</div></div>
+          )}
+        </div>
       </div>
 
       {error && <p className="text-[12px] text-red-600 mb-3">{error}</p>}
@@ -593,16 +598,19 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
 
       {/* capability chips — tappable example prompts, one per lane (rotates
           with the conversation). Tapping runs the normal text path. */}
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        {CHIP_POOL.map(({ lane, prompts }) => {
+      <div className="flex gap-1.5 mb-3">
+        {/* THREE at a time, one row. The window rotates through the pool as the
+            conversation advances, so every lane still gets taught — showing all
+            seven wrapped onto three rows and ate the panel. */}
+        {Array.from({ length: 3 }, (_, i) => CHIP_POOL[(turns.length + i) % CHIP_POOL.length]).map(({ lane, prompts }) => {
           const text = prompts[turns.length % prompts.length]
           return (
             <button
               key={lane}
               onClick={() => sendText(text)}
               disabled={status === 'thinking' || status === 'speaking' || brainOnline === false}
-              className="titlebar-no-drag px-3 py-1.5 rounded-full bg-surface-2 border border-border text-[11.5px] font-medium text-ink-60 hover:text-ink hover:border-border-md hover:shadow-sm transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
-              title={`Try the ${lane} lane`}
+              className="titlebar-no-drag min-w-0 flex-1 truncate px-3 py-1.5 rounded-full bg-surface-2 border border-border text-[11.5px] font-medium text-ink-60 hover:text-ink hover:border-border-md hover:shadow-sm transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+              title={`Try the ${lane} lane — ${text}`}
             >
               {text}
             </button>
