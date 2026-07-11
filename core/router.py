@@ -9,8 +9,36 @@ The orchestrator: pick a lane, run it, persist to memory, return a reply.
               immediate spoken ack + job_id; completion is announced via
               notification + speech + vault note.
   status   -> "what are my agents doing?" — spoken summary of the job registry.
-  guide    -> step-by-step walkthrough grounded in the live screenshot, with the
-              first step's UI target located on screen (returned as `point`).
+  guide    -> step-by-step walkthrough grounded in the live screen, with each step's
+              UI target located on screen (returned as `targets`).
+
+ON-SCREEN LANES (screen / guide / point) — OS-grounded, not pixel-guessed.
+Their system prompts carry `context.screen_block()`: the frontmost app, window
+title, browser URL and the focused window's REAL interactive elements, read from
+NSWorkspace + the macOS Accessibility API (core/screen.py). The screenshot still
+goes along — AX knows names and frames, vision reads canvases and images.
+
+  RESPONSE CONTRACT — highlight targets (the Electron overlay draws these)
+
+    targets: [                     # ordered; best/first step first. May be absent
+      {                            # or [] when nothing was located.
+        "x": int, "y": int,        # SCREEN POINTS, top-left origin. AX hit -> the
+                                   #   element CENTER; vision hit -> the raw point.
+        "w": int, "h": int,        # OPTIONAL — present ONLY when a real AX frame is
+                                   #   known. Overlay draws a tight BOX when it has
+                                   #   w/h, and falls back to a pulsing RING without.
+        "label": str,              # optional — caption ("Merge pull request")
+        "kind": "ax" | "vision",   # optional — how it was located
+        "step": int                # optional — guide lane: the step number, so the
+      },                           #   overlay can number a sequence 1..n
+      ...
+    ]
+    point: {"x": int, "y": int}    # BACK-COMPAT — always the first target, kept so
+                                   #   older clients keep working. New clients should
+                                   #   read `targets` and fall back to `point`.
+
+The point lane additionally returns `target` (the single actuated target, with the
+mouse action taken); that key is unchanged apart from gaining w/h/kind.
 """
 import re
 
@@ -161,21 +189,17 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
     `history`    -> prior conversation turns [{role, content}] for companion mode.
     `lane`       -> force a lane, bypassing classify() (wake mode's "claw agent …").
     """
-    # Screen-context lane: question is about what's visible -> look at the screenshot.
-    # Skipped when a lane is forced (an explicit "claw agent …" is not a screen ask).
-    if lane is None and image_path and _wants_screen(query):
-        sys = context.system_prompt(query) + (
-            "\n\nThe user is asking about what's on their screen (image attached). "
-            "Answer for speech: concise, no markdown headers."
-        )
-        try:
-            full = fast.vision_chat(sys, query, image_path)
-            _b, speak = _split_summary(full)
-            return {"route": "screen", "answer": full, "speak": speak, "note_path": None}
-        except Exception:
-            pass  # fall through to normal lanes if vision fails
+    forced, lane = lane is not None, (lane or classify(query))
 
-    lane = lane or classify(query)
+    # Screen-context lane: the question is about what's visible -> answer it from the
+    # OS context + the screenshot. Skipped when a lane is forced ("claw agent …"), and
+    # skipped for point/guide: those are MORE specific on-screen intents that do their
+    # own screen grounding, and "walk me through THIS" must still reach the guide lane.
+    if not forced and _wants_screen(query) and lane not in ("point", "guide"):
+        result = _screen(query, image_path)
+        if result:
+            return result
+        # no screenshot AND no OS context (or the model failed) -> fall through
 
     if lane == "point":
         return _point(query, image_path)
@@ -219,7 +243,11 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
     callers never need lane-specific logic.
     """
     resolved = lane or classify(query)
-    screen_ask = lane is None and image_path and _wants_screen(query)
+    # A screen ask is no longer gated on having a screenshot — the OS context alone
+    # can answer it (core/screen.py) — so it can't be streamed even without an image.
+    # Mirrors the precedence in answer(): point/guide keep their own lanes.
+    screen_ask = (lane is None and _wants_screen(query)
+                  and resolved not in ("point", "guide"))
     streamable = resolved in ("fast", "think") and not screen_ask
     if not streamable:
         yield ("final", answer(query, save=save, image_path=image_path,
@@ -273,8 +301,60 @@ _CAPTURE_STRIP = re.compile(
 _TYPE_IN_RE = re.compile(r"\btype\s+(?:in\s+)?(?:the\s+)?(.+?)\s+(?:in|into)\s+(.+)$", re.IGNORECASE)
 
 
+def _screen(query, image_path=None):
+    """
+    Screen lane: answer a question about what's in front of the user.
+
+    Grounded in the OS first (active app, window title, browser URL, real AX
+    elements — context.screen_block()) and in the screenshot second. That order is
+    the whole point: "what app am I looking at?" is now a FACT read from NSWorkspace,
+    not a guess from pixels, and it's answerable even with no screenshot at all
+    (the /ask path sends none).
+
+    Returns None when there's nothing to work with (no image AND no OS context) or
+    the model call fails — the caller then falls through to the normal lanes.
+    """
+    block = context.screen_block()
+    if not image_path and not block:
+        return None
+    sys = context.with_screen(context.system_prompt(query))
+    if image_path:
+        sys += (
+            "\n\nThe user is asking about what's on their screen (screenshot attached). "
+            "Name the app and the site/document by their REAL names from the context "
+            "block above — don't guess them from the pixels. Answer for speech: "
+            "concise, no markdown headers."
+        )
+    else:
+        sys += (
+            "\n\nThe user is asking about what's on their screen. You have no "
+            "screenshot — answer from the context block above, which is read live "
+            "from macOS and is authoritative. If it can't answer the question, say "
+            "what you can see (the app, window and URL) and that you'd need to look "
+            "at the screen for more. Answer for speech: concise, no markdown headers."
+        )
+    try:
+        full = (fast.vision_chat(sys, query, image_path) if image_path
+                else fast.chat(system=sys, user=query))
+    except Exception:
+        return None
+    _b, speak = _split_summary(full)
+    return {"route": "screen", "answer": full, "speak": speak, "note_path": None}
+
+
+def _with_targets(result, targets):
+    """
+    Attach the overlay contract to a lane result: `targets` (rich, ordered) plus
+    `point` (the first target's x/y — back-compat for clients that only read that).
+    See the RESPONSE CONTRACT block at the top of this module.
+    """
+    result["targets"] = targets or []
+    result["point"] = ({"x": targets[0]["x"], "y": targets[0]["y"]} if targets else None)
+    return result
+
+
 def _point(query, image_path=None):
-    """Look at the screen and move/click/type at a target (clicky's [POINT] trick)."""
+    """Look at the screen and move/click/type at a target (AX first, vision fallback)."""
     from . import pointer
     low = query.lower()
     double = "double click" in low or "double-click" in low
@@ -293,12 +373,18 @@ def _point(query, image_path=None):
     if not r.get("found"):
         msg = "I couldn't find that on your screen." if "not found" in str(r.get("error", "")) \
               else f"Screen control isn't ready: {r.get('error')}"
-        return {"route": "point", "answer": msg, "speak": msg, "note_path": None}
+        return _with_targets(
+            {"route": "point", "answer": msg, "speak": msg, "note_path": None}, [])
     verb = {"move": "pointing at", "click": "clicked", "doubleclick": "double-clicked"}.get(
         r["action"].split("+")[0], "acted on")
     spoken = f"{verb} {r['label']}" + (" and typed that in." if "type" in r["action"] else ".")
-    return {"route": "point", "answer": spoken, "speak": spoken, "note_path": None,
-            "target": r}
+    # the actuated target doubles as the overlay target — with a real w/h when the
+    # Accessibility tree resolved it (-> a tight box instead of a ring)
+    t = {k: r[k] for k in ("x", "y", "w", "h", "label", "kind") if k in r}
+    return _with_targets(
+        {"route": "point", "answer": spoken, "speak": spoken, "note_path": None,
+         "target": r},
+        [t])
 
 
 def _agent(query):
@@ -325,6 +411,7 @@ def _agent_status():
 
 
 _STEP1_RE = re.compile(r"^\s*(?:step\s*)?1\s*[.):\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_STEP_RE = re.compile(r"^\s*(?:step\s*)?(\d+)\s*[.):\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
 
 def _first_step(steps_text):
@@ -338,22 +425,72 @@ def _first_step(steps_text):
     return ""
 
 
+def _numbered_steps(steps_text):
+    """[(n, text)] for every numbered step in the plan, in order."""
+    return [(int(n), t.strip()) for n, t in _STEP_RE.findall(steps_text or "")]
+
+
+def _guide_targets(steps, image_path):
+    """
+    Locate each step's UI element -> the ordered `targets` list for the overlay.
+
+    Every step is resolved against the SAME AX element snapshot (one tree walk),
+    so a 5-step plan can be boxed for the price of one — and each hit carries a
+    real w/h. Only when AX resolves NOTHING do we spend a vision call, and only
+    for step 1 (the vision model returns a bare point, hence no w/h -> ring).
+    """
+    from . import pointer, screen
+    out = []
+    try:
+        elements = screen.ui_elements()
+    except Exception:
+        elements = []
+
+    if elements:
+        for n, text in _numbered_steps(steps)[:6]:
+            hits = pointer.ax_targets(text, max_n=1, elements=elements)
+            if hits:
+                h = hits[0]
+                out.append({"x": h["x"], "y": h["y"], "w": h["w"], "h": h["h"],
+                            "label": h["label"], "kind": "ax", "step": n})
+    if out:
+        return out
+
+    # no AX tree (canvas / Electron / no permission) -> vision, step 1 only
+    first = _first_step(steps)
+    if not (first and image_path):
+        return []
+    try:
+        hits = pointer.vision_targets(first, image_path)
+    except Exception:
+        return []
+    if not hits:
+        return []
+    h = hits[0]
+    return [{"x": h["x"], "y": h["y"], "label": h.get("label", ""),
+             "kind": "vision", "step": 1}]
+
+
 def _guide(query, image_path=None):
     """
-    Guide/tutor lane: a numbered step-by-step plan grounded in the live screenshot,
-    plus the FIRST actionable step's UI target as `point` {x, y} in SCREEN POINTS
-    (the Electron overlay draws there). Degrades to a plain step list (point=None)
-    when there's no screenshot or vision fails.
+    Guide/tutor lane: a numbered step-by-step plan grounded in what's actually on
+    screen — the OS context block (app/window/URL + real AX controls) plus the live
+    screenshot — with EVERY step's UI target returned in `targets` (and the first
+    one mirrored into `point` for back-compat). AX targets carry a real w/h, so the
+    overlay boxes the actual control instead of ringing a guessed pixel.
+    Degrades to a plain step list (targets=[]) when there's no screen access.
     """
     from . import pointer
     image_path = image_path or pointer.screenshot()
 
-    base = context.system_prompt(query)
+    base = context.with_screen(context.system_prompt(query))
     steps = None
     if image_path:
         sys = base + (
             "\n\nThe user wants to be walked through a task. A screenshot of their "
-            "current screen is attached — ground the plan in what is actually visible. "
+            "current screen is attached, and the context block above lists the app, "
+            "URL and the REAL controls in the focused window — ground the plan in "
+            "those, and name UI elements exactly as they are labelled there. "
             "Reply with a numbered step-by-step plan of 3-6 SHORT steps (one sentence "
             "each, speech-friendly, no markdown headers), starting from their current "
             "screen. Step 1 must name the exact UI element to act on first."
@@ -363,13 +500,7 @@ def _guide(query, image_path=None):
         except Exception:
             steps = None
 
-    point = None
-    if steps and image_path:
-        first = _first_step(steps)
-        if first:
-            xy = pointer.locate(first, image_path)   # (x, y) screen points | None
-            if xy:
-                point = {"x": int(xy[0]), "y": int(xy[1])}
+    targets = _guide_targets(steps, image_path) if steps else []
 
     if not steps:  # no screenshot (or vision failed) -> plain step list
         sys = base + (
@@ -383,15 +514,17 @@ def _guide(query, image_path=None):
             return _quota_reply(e, route="guide")
         except Exception:
             msg = "I couldn't put a walkthrough together just now."
-            return {"route": "guide", "answer": msg, "speak": msg, "note_path": None,
-                    "point": None}
+            return _with_targets(
+                {"route": "guide", "answer": msg, "speak": msg, "note_path": None}, [])
+        targets = _guide_targets(steps, image_path)
 
     first = _first_step(steps)
     speak = f"Step one: {first}" if first else _split_summary(steps)[1]
     if len(speak) > 240:
         speak = speak[:239] + "…"
-    return {"route": "guide", "answer": steps, "speak": speak, "note_path": None,
-            "point": point}
+    return _with_targets(
+        {"route": "guide", "answer": steps, "speak": speak, "note_path": None},
+        targets)
 
 
 def _think(query, history=None, ack=True):

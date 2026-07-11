@@ -41,6 +41,23 @@ brave_results: 6
 gateway_port: 18789
 agent_timeout: 180
 
+# Screen awareness (OS-grounded — core/screen.py): NSWorkspace gives the frontmost
+# app, the Accessibility API gives the focused window + the REAL frames of its
+# controls, AppleScript gives a browser's active-tab URL. Prepended to the
+# screen/guide/point prompts; pointer.py matches click targets against the AX
+# elements before falling back to vision. Needs Accessibility (+ Automation for the
+# URL) — both fail soft to the old pixels-only behavior.
+screen_context: true          # prepend the OS context block to screen/guide/point prompts
+screen_ax_elements: true      # walk the AX tree for real element frames (the boxes)
+screen_max_elements: 60       # cap on elements returned by screen.ui_elements()
+screen_prompt_elements: 24    # how many of them are listed in the LLM prompt
+screen_ax_depth: 12           # max AX tree depth walked
+screen_ax_nodes: 1200         # max AX nodes visited (hard stop on huge trees)
+screen_ax_timeout: 1.5        # seconds — wall clock cap on the AX walk
+screen_url_timeout: 2.0       # seconds — osascript browser-URL probe
+screen_ax_match_min: 0.62     # 0-1 fuzzy-match floor to accept an AX element as the
+                              # click target; below it, fall back to the vision model
+
 # Vision: when you ask about what's on screen, Claw looks at a screenshot.
 vision_model: "google/gemini-2.5-flash"   # OpenRouter, vision-capable, fast
 sonar_model: "perplexity/sonar"           # research web fallback
@@ -197,9 +214,14 @@ stt:
   engine: parakeet-mlx                    # informational only (core/stt.py)
   model: mlx-community/parakeet-tdt-0.6b-v2
 tts:
-  engine: macos_say                       # informational only (core/tts.py)
+  engine: kokoro                          # kokoro (local neural voice) | macos_say
+  kokoro_voice: af_heart                  # af_*/am_* US, bf_*/bm_* UK
+  kokoro_speed: 1.0                       # 1.0 = natural
+  # `say` fallback — also used automatically if kokoro can't load/synthesize.
+  # A premium Apple voice (System Settings -> Accessibility -> Spoken Content ->
+  # Manage Voices) makes this fallback sound far better than the stock default.
   voice: ""                               # "" = system default; e.g. "Samantha"
-  rate: 190                               # words/min
+  rate: 190                               # words/min (`say` only)
 
 # --- Wake word (always-on companion gate) ---
 wake_words:

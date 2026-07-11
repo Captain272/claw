@@ -247,6 +247,67 @@ Phases are ordered so each ships something usable. A- and B-phases alternate
 - [x] Closes M3 auto-start (login item toggle in Settings); M8 codesign still open
 - Exit: a friend installs the dmg and has a conversation in <5 minutes
 
+### Voice — natural speech (kokoro) — shipped 2026-07-11
+- [x] **kokoro-mlx** (Kokoro-82M on Apple MLX) is the real TTS engine — `tts.engine: kokoro`
+  is now a live switch, not a comment. Local, keyless, offline after the first model pull.
+  Installed with `--no-deps`: `misaki[en]` drags in torch (~1GB) only for spaCy's transformer
+  pipeline, which misaki's English G2P doesn't use (`en_core_web_sm` instead).
+- [x] `core/tts.py` rewritten as engine dispatch (`kokoro` | `macos_say`) behind the SAME public
+  API (`speak/stop/is_speaking/clean_for_speech`) — no caller changed. Auto-degrades to `say`
+  (logged once) if kokoro can't load or synth raises; `tts.voice`/`tts.rate` now configure that
+  fallback. `tts.warm()` runs at server + companion startup alongside STT.
+- [x] **Speak while generating** (the actual complaint: "it speaks AFTER the response is
+  generated"). `tts.SentenceSpeaker` queues each sentence the moment the model finishes it, so
+  speech starts on the FIRST sentence — measured **1.9s before generation completed** on a
+  4-sentence `/ask`. Wired into `/ask`, `/listen` (both stream and non-stream) and `core/companion.py`.
+- [x] Two-stage pipeline (synth thread runs a sentence AHEAD of the play thread) through ONE
+  persistent audio stream. Per-sentence `afplay` cost ~1.1s of device setup — that gap *was* the
+  choppiness. Barge-in preserved: `stop()` bumps a generation counter, drains both queues and
+  aborts the stream (**128ms** to silence).
+- [x] Killed `window.speechSynthesis` in `voice-app/renderer/app/Companion.tsx` (the worst-sounding
+  path — the in-window buddy had its own browser voice). New `POST /speak`, `POST /speak/stop`,
+  `GET /speak/status`; the renderer now drives the core voice per streamed sentence, chaining the
+  POSTs so sentences can't land out of order.
+- Exit verified: heard it. `/ask`, `/speak`, `/listen stream=true`, barge-in, and the forced-failure
+  fallback to `say` all speak aloud; `npm run build` + both tsconfigs clean.
+
+### Phase C1 — OS-grounded screen awareness (shipped)
+
+The gap: Claw had **zero** active-app/window/URL awareness. It took one screenshot, asked a
+vision model for a single `[POINT:x,y]`, and drew one pulsing ring — pixel-guessing. It could
+not say "you're on github.com", and its "target" had no size.
+
+Now it reads the OS (`core/screen.py`, new):
+
+- [x] **`active_app()`** via NSWorkspace frontmostApplication; **`active_window()`** via the
+  Accessibility API (`AXFocusedWindow` → `AXTitle`/`AXPosition`/`AXSize`), with a CGWindowList
+  fallback; **`browser_url()`** via AppleScript for Safari/Chrome/Brave/Arc/Edge/Vivaldi/Opera.
+- [x] **`ui_elements()`** — a bounded BFS of the AX tree (depth, node-budget and wall-clock caps,
+  plus `AXUIElementSetMessagingTimeout`) returning actionable roles with **real frames** in screen
+  points. Measured on this machine: **54-60 elements in ~0.35s** on Brave/Finder.
+- [x] **`context_line()`** — e.g. `Active: Brave Browser — "Kadane's Algorithm - TUF+" — https://takeuforward.org/…`
+  Prepended (with a compact element list) to the screen/guide/point prompts via `context.screen_block()`.
+- [x] **`pointer.locate_targets()` is AX-first**: the user's phrase is fuzzy-matched against element
+  labels/roles ("click the export button" → the `AXButton` labelled "Export"), giving an exact centre
+  **and a real bounding box**, with no model call and no screenshot. Vision is now the *fallback* —
+  for canvas UIs, images, and Electron apps with a poor AX tree (Cursor exposed **0** usable elements
+  during testing; that is precisely why vision stays).
+- [x] **Response contract extended**: lanes return `targets: [{x, y, w?, h?, label?, kind?, step?}]`
+  in screen points — `w`/`h` present only for a real AX frame. `point` stays populated for back-compat.
+  The guide lane returns **one target per step**, ordered.
+- [x] **Overlay upgraded** (`electron/overlay.ts`, `renderer/overlay/Overlay.tsx`): multiple targets at
+  once; a tight animated **box** when `w`/`h` are known, the pulsing **ring** when only a point is;
+  numbered badges for a step sequence; captions; still transparent, click-through, auto-hiding, and
+  now `prefers-reduced-motion`-aware. The single-point IPC call still works.
+- Config: the `screen_*` keys (`config.yaml` + `core/default_config.yaml`). Permissions: Accessibility
+  (elements/window) and Automation (browser URL) — both **fail soft**, and a denied URL probe goes into
+  a cooldown rather than a permanent block, so granting it later just starts working.
+- Verified: `screen.context_line()` printed the real app/title/URL; `/ask "what app am I looking at
+  right now?"` answered **"Cursor, with a file … in the job-radar project"** (route `screen`, no
+  screenshot sent); `/ask "point to the minimise button"` returned a target with **`kind: "ax"`,
+  `w: 16, h: 16`**; a 3-step guide plan resolved to 3 ordered AX-framed targets. `npm run build` +
+  both tsconfigs clean.
+
 ### Phase A4 — Skills & showcase (stretch)
 - [ ] `~/.claw/skills/*.md` persona packs + Settings toggles; migrate the Claw persona out of OpenClaw's workspace
 - [ ] Rolling screen context while a conversation is active (M4 open item)

@@ -46,8 +46,30 @@ brave_results: 6
 gateway_port: 18789
 agent_timeout: 180                           # cap for the rare agent-turn fallback
 
+# --- Screen awareness (OS-grounded — core/screen.py) ---
+# Claw reads macOS directly instead of guessing from pixels: NSWorkspace gives the
+# frontmost app, the Accessibility API gives the focused window's title/bounds and
+# the REAL frames of its interactive controls, and AppleScript gives a browser's
+# active-tab URL. That context is prepended to the screen/guide/point prompts, and
+# pointer.py resolves click targets against the AX elements BEFORE asking vision —
+# which is what turns a guessed dot into a tight box around the actual button.
+# Permissions: Accessibility (elements/window) + Automation (browser URL). Both
+# fail soft — a missing permission degrades to the old pixels-only behavior.
+screen_context: true          # prepend the OS context block to screen/guide/point prompts
+screen_ax_elements: true      # walk the AX tree for real element frames (the boxes)
+screen_max_elements: 60       # cap on elements returned by screen.ui_elements()
+screen_prompt_elements: 24    # how many of them are listed in the LLM prompt
+screen_ax_depth: 12           # max AX tree depth walked
+screen_ax_nodes: 1200         # max AX nodes visited (hard stop on huge trees)
+screen_ax_timeout: 1.5        # seconds — wall clock cap on the AX walk AND per-message
+screen_url_timeout: 2.0       # seconds — osascript browser-URL probe
+screen_ax_match_min: 0.62     # 0-1 fuzzy-match floor to accept an AX element as the
+                              # click target; below it we fall back to the vision model
+
 # Vision: when you ask about what's on screen, Claw looks at a screenshot.
 # Only used when the request references the screen (keeps normal asks fast/cheap).
+# Vision is not replaced by the AX context above — they're complementary (AX knows
+# names/frames; vision reads canvases, images, and non-native UIs).
 vision_model: "google/gemini-2.5-flash"      # OpenRouter, vision-capable, fast
 sonar_model: "perplexity/sonar"              # research web fallback
 screen_triggers:
@@ -221,11 +243,24 @@ stt:
                                              # this key is not read as a switch.
   model: mlx-community/parakeet-tdt-0.6b-v2
 tts:
-  engine: macos_say                          # informational only — macOS `say` is the
-                                             # only implemented engine (core/tts.py);
-                                             # this key is not read as a switch.
-  voice: ""                                   # "" = system default; e.g. "Samantha"
-  rate: 190                                   # words/min
+  # REAL switch (core/tts.py reads this):
+  #   kokoro    -> kokoro-mlx, a local neural voice on the Apple GPU. Keyless,
+  #                offline after the first model pull. Natural-sounding.
+  #   macos_say -> the built-in `say` command (see the fallback keys below).
+  engine: kokoro
+  kokoro_voice: af_heart                     # `af_*` female / `am_*` male US, `bf_*`/`bm_*` UK.
+                                             # Full list: KokoroTTS.list_voices()
+  kokoro_speed: 1.0                          # 1.0 = natural; >1 faster, <1 slower
+  # --- macOS `say` fallback (used when engine: macos_say, and automatically
+  # whenever kokoro fails to load or synthesize — Claw never goes mute) ---
+  voice: ""                                   # "" = system default; e.g. "Samantha".
+                                              # The stock voices are the old formant
+                                              # synth. Install a premium/enhanced one
+                                              # (System Settings -> Accessibility ->
+                                              # Spoken Content -> Manage Voices) and
+                                              # name it here to make the fallback
+                                              # bearable.
+  rate: 190                                   # words/min (`say` only)
 
 # --- Wake word (always-on companion gate: ./scripts/wake.sh) ---
 # In wake mode every utterance is transcribed LOCALLY, and only ones that start

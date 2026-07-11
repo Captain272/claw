@@ -1,13 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Waveform from '../widget/Waveform'
+import type { OverlayTarget } from '../shared/types'
 
 // In-window companion: captures the mic IN the app (so it has permission — unlike a
 // spawned helper), segments turns with energy VAD, sends each turn to the Claw brain
-// (/listen), shows the waveform + your transcript + status, and speaks the reply with
-// the OS voice. Half-duplex: the mic ignores audio while Claw is thinking/speaking.
+// (/listen), shows the waveform + your transcript + status, and has the CORE speak the
+// reply. Half-duplex: the mic ignores audio while Claw is thinking/speaking.
 
 const BRAIN = 'http://127.0.0.1:8848'
 const JOB_POLL_MS = 10_000
+const SPEECH_POLL_MS = 200
+
+// ─── Voice ───
+// Claw has ONE voice: the core's local neural TTS (kokoro — core/tts.py). This
+// window used to run its own window.speechSynthesis, which is why the in-window
+// companion sounded robotic and unlike every other path. Now it only tells the
+// core what to say, sentence by sentence, as the reply streams in.
+const coreSpeak = (text: string, queue = true) =>
+  fetch(`${BRAIN}/speak`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text, queue }),
+  }).catch(() => { /* core offline — the transcript still shows the reply */ })
+
+// Barge-in / new turn: kill in-flight speech and drop the queue.
+const coreStopSpeech = () =>
+  fetch(`${BRAIN}/speak/stop`, { method: 'POST' }).catch(() => { /* ignore */ })
+
+/** Resolves once the core has stopped talking. POST /speak enqueues the utterance
+ *  before it returns, so polling right after one can never settle early. */
+async function waitForSpeechEnd(): Promise<void> {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, SPEECH_POLL_MS))
+    try {
+      const res = await fetch(`${BRAIN}/speak/status`)
+      if (!(await res.json()).speaking) return
+    } catch {
+      return   // core unreachable — never leave the UI stuck on "Speaking…"
+    }
+  }
+}
 
 // Terminal /jobs statuses (Claw Core job registry)
 const JOB_DONE = new Set(['done', 'completed', 'complete', 'finished', 'success', 'succeeded'])
@@ -174,11 +206,12 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       setError('Claw Core is offline — replies will resume once it\u2019s back.')
       return
     }
+    await coreStopSpeech()   // a new turn supersedes anything Claw was still saying
     setS('thinking')
     try {
       const fd = new FormData()
       fd.append('audio', wav, 'turn.wav')
-      fd.append('speak', 'false')   // renderer speaks via the OS voice
+      fd.append('speak', 'false')   // we drive the core voice per sentence (POST /speak)
       fd.append('stream', 'true')   // NDJSON: transcript → delta* → final
       fd.append('history', JSON.stringify(historyRef.current.slice(-12)))
       // Attach a screenshot so "what's on my screen?" reaches the vision lane.
@@ -193,30 +226,25 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       if (!res.body) throw new Error('empty response body')
 
       // ── speak-while-generating ──
-      // Text arrives as deltas; every completed sentence is queued to TTS
-      // immediately, so speech starts after the FIRST sentence, not the last.
+      // Text arrives as deltas; every completed sentence is handed to the core
+      // voice IMMEDIATELY, so Claw starts talking after the FIRST sentence while
+      // the model is still writing the rest — not after the whole reply lands.
       let streamed = ''          // reply text received so far
-      let spokenUpTo = 0         // chars already handed to TTS
-      let pendingUtterances = 0  // queued/active TTS chunks
-      let streamDone = false
+      let spokenUpTo = 0         // chars already handed to the core voice
       let bubbleOpen = false     // live claw bubble exists in the transcript
 
-      const maybeFinish = () => {
-        if (streamDone && pendingUtterances === 0 && statusRef.current === 'speaking') {
-          setS('listening')
-        }
+      // The sentences must reach the core IN ORDER, so chain the POSTs — two of
+      // them in flight at once could land out of order and scramble the queue.
+      let speechChain: Promise<unknown> = Promise.resolve()
+      const enqueueSpeak = (text: string) => {
+        speechChain = speechChain.then(() => coreSpeak(text, true))
       }
       const speakChunk = (text: string) => {
         if (statusRef.current === 'thinking') {
           lastReplyRef.current = text   // buddy bubble shows speech as it starts
           setS('speaking')
         }
-        pendingUtterances++
-        const u = new SpeechSynthesisUtterance(text)
-        u.rate = 1.05
-        u.onend = () => { pendingUtterances--; maybeFinish() }
-        u.onerror = () => { pendingUtterances--; maybeFinish() }
-        window.speechSynthesis.speak(u)   // queues behind earlier chunks
+        enqueueSpeak(text)   // queued: plays behind the previous sentence, no overlap
       }
       const flushSentences = (force = false) => {
         const unspoken = streamed.slice(spokenUpTo)
@@ -263,11 +291,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
             setTurns((t) => [...t, { role: 'user', text: String(ev.transcript).trim() }])
           } else if (ev.type === 'meta' && ev.think_ack) {
             // Think lane: speak the ack while the model works — stay in "thinking".
-            try {
-              const u = new SpeechSynthesisUtterance(String(ev.think_ack))
-              u.rate = 1.05
-              window.speechSynthesis.speak(u)
-            } catch { /* optional */ }
+            enqueueSpeak(String(ev.think_ack))
           } else if (ev.type === 'delta') {
             streamed += ev.text || ''
             showPartial(streamed.trim())
@@ -282,9 +306,18 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       const said = (data.transcript || '').trim()
       if (!said) { setS('listening'); return }   // heard noise, not speech
 
-      // Guide lane: a "point" is SCREEN coords of a UI target — draw the tutor
-      // highlight ring there, captioned with the first step of the answer.
-      if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
+      // Guide/point lanes: `targets` are the real UI elements Claw resolved (SCREEN
+      // coords). A w/h means a true Accessibility frame — the overlay boxes it; a
+      // bare x/y is a vision point — the overlay rings it. `point` is the legacy
+      // single target, kept as the fallback.
+      if (Array.isArray(data.targets) && data.targets.length > 0) {
+        window.electronAPI?.overlay?.highlight({
+          targets: data.targets.map((t: OverlayTarget) => ({
+            ...t,
+            label: t.label || firstStepLabel(data.answer || data.speak || streamed)
+          }))
+        })
+      } else if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
         window.electronAPI?.overlay?.highlight({
           x: data.point.x,
           y: data.point.y,
@@ -315,11 +348,12 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       noteLaneSuccess(data.route)    // first time this lane fired? teach an adjacent one
 
       if (streamed) {
-        flushSentences(true)   // speak whatever trails the last sentence break
-        streamDone = true
-        maybeFinish()          // queue may already be drained
+        flushSentences(true)      // speak whatever trails the last sentence break
+        await speechChain         // every sentence is now queued in the core
+        await waitForSpeechEnd()  // …and the core has finished saying them
+        setS(streamRef.current ? 'listening' : 'idle')
       } else {
-        speak(reply)           // non-fast lanes arrive whole — speak as before
+        await speak(reply)        // non-fast lanes arrive whole — speak as before
       }
     } catch (e) {
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
@@ -327,21 +361,16 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     }
   }, [trackJob, noteLaneSuccess])
 
-  const speak = useCallback((text: string) => {
-    // After speech: back to 'listening' if the mic session is live, else idle
-    // (chip-triggered text asks can run without a mic session).
-    const settle = () => setS(streamRef.current ? 'listening' : 'idle')
+  // Whole-utterance speech (greeting, non-streaming lanes, chip replies).
+  // After speech: back to 'listening' if the mic session is live, else idle
+  // (chip-triggered text asks can run without a mic session).
+  const speak = useCallback(async (text: string) => {
     setS('speaking')
     try {
-      window.speechSynthesis.cancel()
-      const u = new SpeechSynthesisUtterance(text)
-      u.rate = 1.05
-      u.onend = settle
-      u.onerror = settle
-      window.speechSynthesis.speak(u)
-    } catch {
-      settle()
-    }
+      await coreSpeak(text, false)   // queue:false = interrupt anything in flight
+      await waitForSpeechEnd()
+    } catch { /* core offline — settle anyway */ }
+    setS(streamRef.current ? 'listening' : 'idle')
   }, [])
 
   // ─── Text path (capability chips) ───
@@ -367,7 +396,14 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       const data = await res.json()
 
       // Same post-processing as the audio path: tutor highlight, agent jobs.
-      if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
+      if (Array.isArray(data.targets) && data.targets.length > 0) {
+        window.electronAPI?.overlay?.highlight({
+          targets: data.targets.map((t: OverlayTarget) => ({
+            ...t,
+            label: t.label || firstStepLabel(data.answer || data.speak || '')
+          }))
+        })
+      } else if (data.point && typeof data.point.x === 'number' && typeof data.point.y === 'number') {
         window.electronAPI?.overlay?.highlight({
           x: data.point.x,
           y: data.point.y,
@@ -472,7 +508,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
   }, [onFrame, speak])
 
   const stop = useCallback(() => {
-    window.speechSynthesis.cancel()
+    coreStopSpeech()   // barge-in: Claw goes quiet immediately
     procRef.current?.disconnect()
     procRef.current = null
     streamRef.current?.getTracks().forEach((t) => t.stop())

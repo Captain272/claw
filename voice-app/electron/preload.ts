@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UsageSummary } from './usageTracker'
+import type { OverlayHighlightPayload, OverlayShowPayload } from '../renderer/shared/types'
 
 const electronAPI = {
   // Recording control
@@ -111,6 +112,16 @@ const electronAPI = {
       ipcRenderer.invoke('permissions:status'),
     request: (which: 'mic' | 'screen' | 'accessibility'): Promise<boolean> =>
       ipcRenderer.invoke('permissions:request', which)
+  },
+
+  // HeyClicky-style drag-into-list chip (Screen Recording / Accessibility).
+  permissionHelper: {
+    ready: () => ipcRenderer.send('permission-helper:ready'),
+    dragStart: () => ipcRenderer.send('permission-helper:drag-start'),
+    dismiss: () => ipcRenderer.send('permission-helper:dismiss'),
+    onShow: (callback: (payload: { kind: 'screen' | 'accessibility'; label: string }) => void) => {
+      ipcRenderer.on('permission-helper:show', (_event, payload) => callback(payload))
+    },
   },
 
   // On-demand Claw Core liveness probe (onboarding brain check).
@@ -244,17 +255,20 @@ const electronAPI = {
     }
   },
 
-  // Tutor overlay — highlight a screen point (from /listen "point") with a
-  // pulsing ring + caption. Coordinates are SCREEN points; main picks the
-  // display and converts to window-local coords for onShow.
+  // Tutor overlay — highlight what Claw is pointing at. Pass `targets` (from the
+  // core's `targets` contract): each one with a real w/h (an Accessibility hit) is
+  // drawn as a tight BOX around the actual control, each bare x/y (a vision hit)
+  // as the pulsing ring. A single {x, y, label} still works — back-compat with the
+  // original single-point call. Coordinates are SCREEN points; main picks the
+  // display containing them and converts to window-local coords for onShow.
   overlay: {
-    highlight: (opts: { x: number; y: number; label?: string }) => {
+    highlight: (opts: OverlayHighlightPayload) => {
       ipcRenderer.send('overlay:highlight', opts)
     },
     clear: () => {
       ipcRenderer.send('overlay:clear')
     },
-    onShow: (callback: (payload: { x: number; y: number; label?: string }) => void) => {
+    onShow: (callback: (payload: OverlayShowPayload) => void) => {
       ipcRenderer.on('overlay:show', (_event, payload) => callback(payload))
     },
     onHide: (callback: () => void) => {

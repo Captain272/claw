@@ -5,13 +5,22 @@ import path from 'path'
    TUTOR OVERLAY — full-screen highlight layer (M4 UI)
 
    A transparent, click-through, always-on-top window covering the display
-   that contains the highlight target. Hidden by default; created lazily on
+   that contains the highlight targets. Hidden by default; created lazily on
    the first 'overlay:highlight'.
 
    IPC:
-   - 'overlay:highlight' {x, y, label?}  (renderer → main)
-       x/y are SCREEN coordinates from Claw Core's /listen "point" field.
-       The overlay window is placed on the display containing the point and
+   - 'overlay:highlight' {targets: OverlayTarget[]}  (renderer → main)
+       Targets come from Claw Core's `targets` contract (core/router.py) and are
+       in SCREEN coordinates. Each one is either
+         * a REAL Accessibility frame (x, y, w, h)  -> the renderer draws a tight
+           box around the actual control, or
+         * a bare vision point (x, y)               -> the renderer draws its ring.
+       Several targets may arrive at once (the guide lane returns one per step,
+       carrying `step` so the renderer can number them).
+       BACK-COMPAT: a single {x, y, label?} is still accepted and normalised to
+       one target — the original single-point call site keeps working.
+
+       The overlay window is placed on the display containing the FIRST target and
        the renderer receives WINDOW-LOCAL coordinates over 'overlay:show'.
        Auto-hides after 8s.
    - 'overlay:clear' (renderer → main) — hide immediately.
@@ -21,10 +30,50 @@ const isProduction = app.isPackaged
 const HIGHLIGHT_DURATION_MS = 8_000
 const EXIT_ANIMATION_MS = 250 // matches overlay fade-out in styles.css
 
-export interface OverlayHighlight {
+/** One highlight target — mirrors OverlayTarget in renderer/shared/types.ts.
+ *  w/h are present only for Accessibility hits (a real element frame). */
+export interface OverlayTarget {
   x: number
   y: number
+  w?: number
+  h?: number
   label?: string
+  kind?: 'ax' | 'vision'
+  step?: number
+}
+
+/** 'overlay:highlight' payload: `targets`, or a legacy single point. */
+export interface OverlayHighlight {
+  x?: number
+  y?: number
+  label?: string
+  targets?: OverlayTarget[]
+}
+
+/** Accept both shapes, hand back a clean target list (invalid entries dropped). */
+function normaliseTargets(opts: OverlayHighlight): OverlayTarget[] {
+  const raw: OverlayTarget[] = Array.isArray(opts?.targets) && opts.targets.length > 0
+    ? opts.targets
+    : typeof opts?.x === 'number' && typeof opts?.y === 'number'
+      ? [{ x: opts.x, y: opts.y, label: opts.label }]
+      : []
+
+  return raw
+    .filter((t) => t && Number.isFinite(t.x) && Number.isFinite(t.y))
+    .map((t) => {
+      // a size is only meaningful when both dimensions are real and positive —
+      // anything else degrades to a point (ring) rather than a zero-size box
+      const sized = Number.isFinite(t.w as number) && Number.isFinite(t.h as number) &&
+        (t.w as number) > 0 && (t.h as number) > 0
+      return {
+        x: Math.round(t.x),
+        y: Math.round(t.y),
+        ...(sized ? { w: Math.round(t.w as number), h: Math.round(t.h as number) } : {}),
+        ...(t.label ? { label: t.label } : {}),
+        ...(t.kind ? { kind: t.kind } : {}),
+        ...(Number.isFinite(t.step as number) ? { step: t.step } : {})
+      }
+    })
 }
 
 let overlayWindow: BrowserWindow | null = null
@@ -111,9 +160,9 @@ function cancelHideTimer(): void {
   }
 }
 
-async function showHighlight({ x, y, label }: OverlayHighlight): Promise<void> {
-  // Cover the display that contains the target point.
-  const display = screen.getDisplayNearestPoint({ x, y })
+async function showHighlight(targets: OverlayTarget[]): Promise<void> {
+  // Cover the display that contains the FIRST target (the primary/step-1 one).
+  const display = screen.getDisplayNearestPoint({ x: targets[0].x, y: targets[0].y })
   const { bounds } = display
 
   if (!overlayWindow || overlayWindow.isDestroyed()) {
@@ -127,12 +176,15 @@ async function showHighlight({ x, y, label }: OverlayHighlight): Promise<void> {
   if (!overlayWindow || overlayWindow.isDestroyed()) return
   cancelHideTimer() // a clear could have raced during the await
 
-  // Convert screen coords → window-local coords for the renderer.
-  overlayWindow.webContents.send('overlay:show', {
-    x: x - bounds.x,
-    y: y - bounds.y,
-    label
-  })
+  // Convert screen coords → window-local coords for the renderer. Targets on
+  // another display would land outside this window, so drop them rather than
+  // draw them clamped to an edge (a box in the wrong place is worse than none).
+  const local = targets
+    .map((t) => ({ ...t, x: t.x - bounds.x, y: t.y - bounds.y }))
+    .filter((t) => t.x >= 0 && t.y >= 0 && t.x <= bounds.width && t.y <= bounds.height)
+  if (local.length === 0) return
+
+  overlayWindow.webContents.send('overlay:show', { targets: local })
   overlayWindow.showInactive()
   overlayWindow.setAlwaysOnTop(true, 'screen-saver')
   overlayWindow.moveTop()
@@ -161,9 +213,13 @@ export function initOverlay(): void {
   ipcMain.on('overlay:ready', () => markOverlayReady())
 
   ipcMain.on('overlay:highlight', (_event, opts: OverlayHighlight) => {
-    if (!opts || typeof opts.x !== 'number' || typeof opts.y !== 'number') return
-    console.log('[overlay] highlight at', opts.x, opts.y, opts.label ? `"${opts.label}"` : '')
-    showHighlight(opts).catch((err) => {
+    const targets = normaliseTargets(opts || {})
+    if (targets.length === 0) return
+    const boxes = targets.filter((t) => t.w && t.h).length
+    console.log(`[overlay] highlight ${targets.length} target(s) `
+      + `(${boxes} box, ${targets.length - boxes} ring):`,
+      targets.map((t) => `${t.label || '?'}@${t.x},${t.y}`).join(' | '))
+    showHighlight(targets).catch((err) => {
       console.warn('[overlay] highlight failed:', err instanceof Error ? err.message : err)
     })
   })

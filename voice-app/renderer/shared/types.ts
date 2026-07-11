@@ -82,6 +82,12 @@ export interface ElectronAPI {
     status: () => Promise<PermissionsStatus>
     request: (which: PermissionKind) => Promise<boolean>
   }
+  permissionHelper: {
+    ready: () => void
+    dragStart: () => void
+    dismiss: () => void
+    onShow: (callback: (payload: { kind: 'screen' | 'accessibility'; label: string }) => void) => void
+  }
   // On-demand Claw Core liveness probe (onboarding brain check)
   clawHealthCheck: () => Promise<boolean>
   brainInfo: () => Promise<BrainInfo>
@@ -151,11 +157,11 @@ export interface ElectronAPI {
     setState: (state: BuddyState, text?: string) => void
     toggle: () => void
   }
-  // Tutor overlay — highlight ring at a screen point
+  // Tutor overlay — boxes (real AX frames) / rings (vision points) on screen
   overlay: {
-    highlight: (opts: { x: number; y: number; label?: string }) => void
+    highlight: (opts: OverlayHighlightPayload) => void
     clear: () => void
-    onShow: (callback: (payload: { x: number; y: number; label?: string }) => void) => void
+    onShow: (callback: (payload: OverlayShowPayload) => void) => void
     onHide: (callback: () => void) => void
     ready: () => void
   }
@@ -175,6 +181,48 @@ export interface PermissionsStatus {
 }
 
 export type PermissionKind = 'mic' | 'screen' | 'accessibility'
+
+// ─── Tutor overlay (screen highlights) ───
+
+/**
+ * One thing to highlight on screen. Mirrors Claw Core's `targets` contract
+ * (see core/router.py) — coordinates are SCREEN POINTS, top-left origin.
+ *
+ * `w`/`h` are present ONLY when the core resolved a REAL frame from the macOS
+ * Accessibility API (kind: 'ax') — then the overlay draws a tight box around the
+ * actual control. A vision-model hit (kind: 'vision') is a bare point with no
+ * size, so the overlay falls back to its pulsing ring.
+ */
+export interface OverlayTarget {
+  x: number
+  y: number
+  /** Real element width — AX hits only. */
+  w?: number
+  /** Real element height — AX hits only. */
+  h?: number
+  /** Caption drawn next to the target ("Merge pull request"). */
+  label?: string
+  /** How the core located it. */
+  kind?: 'ax' | 'vision'
+  /** Guide lane: the step number, so a sequence renders numbered 1..n. */
+  step?: number
+}
+
+/**
+ * 'overlay:highlight' payload (renderer → main). Either pass `targets` (current)
+ * or a single x/y (back-compat with the original single-point call).
+ */
+export interface OverlayHighlightPayload {
+  x?: number
+  y?: number
+  label?: string
+  targets?: OverlayTarget[]
+}
+
+/** 'overlay:show' payload (main → overlay renderer) — WINDOW-LOCAL coordinates. */
+export interface OverlayShowPayload {
+  targets: OverlayTarget[]
+}
 
 // ─── Buddy (cursor companion) ───
 

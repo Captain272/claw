@@ -1616,3 +1616,89 @@ body.widget-body #root {
   75%  { transform: scale(1.5); opacity: 0; }
   100% { transform: scale(1.5); opacity: 0; }
 }
+
+/* ── Real element boxes (Accessibility frames) ──────────────────────────────
+   When Claw Core resolved a target through the macOS Accessibility API it knows
+   the control's TRUE frame, so we box it instead of ringing a guessed point.
+   (No w/h -> the ring above. See renderer/overlay/Overlay.tsx.)             */
+
+.overlay-box {
+  position: absolute;
+  border: 2px solid rgba(224, 48, 48, 0.95);
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28) inset,
+              0 0 16px rgba(224, 48, 48, 0.42),
+              0 0 0 3px rgba(224, 48, 48, 0.14);
+  animation: overlay-box-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+/* the slow breathing halo — draws the eye without strobing */
+.overlay-box__glow {
+  position: absolute;
+  inset: -4px;
+  border-radius: 11px;
+  border: 2px solid rgba(224, 48, 48, 0.5);
+  animation: overlay-box-breathe 1.8s ease-in-out infinite;
+}
+
+/* step number for a multi-target sequence — sits just outside the top-left corner */
+.overlay-box__badge,
+.overlay-target__badge {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #E03030;
+  color: #fff;
+  font-family: var(--font-primary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35),
+              0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+.overlay-box__badge {
+  left: -10px;
+  top: -10px;
+}
+.overlay-target__badge {
+  left: 12px;
+  top: -30px;
+}
+
+/* box caption hangs below the element, centred on it */
+.overlay-caption--box {
+  top: calc(100% + 9px);
+}
+
+@keyframes overlay-box-in {
+  0%   { opacity: 0; transform: scale(1.14); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes overlay-box-breathe {
+  0%, 100% { opacity: 0.15; transform: scale(1); }
+  50%      { opacity: 0.6;  transform: scale(1.035); }
+}
+
+/* Respect the OS motion setting: the overlay still SHOWS (it's the whole point —
+   it's telling you where to look), it just stops moving. */
+@media (prefers-reduced-motion: reduce) {
+  .overlay-root,
+  .overlay-root--exit,
+  .overlay-box,
+  .overlay-box__glow,
+  .overlay-ring,
+  .overlay-ring--echo,
+  .overlay-caption {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1;
+  }
+  .overlay-root--exit { opacity: 0; }
+  .overlay-ring { transform: scale(1); }
+  .overlay-box__glow { opacity: 0.35; }
+}

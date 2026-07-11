@@ -24,8 +24,8 @@ Not a chatbot in a tab. It belongs to the machine.
                        └───────┬───────┘
             ┌──────────────────┼───────────────────┐
             ▼                  ▼                   ▼
-     Obsidian vault      OpenClaw brain        macOS `say`
-     (Winterfell)        (tools, schedules)    (speaks reply)
+     Obsidian vault      OpenClaw brain        kokoro-mlx
+     (Winterfell)        (tools, schedules)    (neural voice, local)
 ```
 
 Lanes, fastest-capable-first (see `config.yaml` triggers):
@@ -36,8 +36,9 @@ Lanes, fastest-capable-first (see `config.yaml` triggers):
 | **research** | "research / find / what is …" | Brave + chain (saves a note on save-intent) | ~3-8s |
 | **recall** | "what did I / my notes on …" | vault + supermemory retrieval | ~1-3s |
 | **capture** | "remember that …" | direct vault write | instant |
-| **guide** | "teach me / walk me through …" | vision plan + on-screen highlight `point` | ~3-8s |
-| **point** | "click on / type in …" | vision locate + mouse-controller | ~2-5s |
+| **screen** | "what's this / what am I looking at" | OS context (app + window + URL) + vision | ~1-4s |
+| **guide** | "teach me / walk me through …" | OS-grounded plan + a boxed `targets` list (one per step) | ~3-8s |
+| **point** | "click on / type in …" | Accessibility locate (real element box) → vision fallback + mouse-controller | ~0.5-5s |
 | **agent** | "schedule / send / run / claw agent …" | OpenClaw agent as a background job (`/jobs`) | async ack, notify on done |
 | **status** | "what are my agents doing?" | job registry | instant |
 
@@ -47,6 +48,23 @@ supported: start talking and Claw stops speaking.
 
 The slow `claude-cli` OpenClaw backend is deliberately kept *off* the conversational
 path — that's what made the bare assistant "feel like ChatGPT."
+
+### Screen awareness (OS-grounded)
+
+The on-screen lanes don't guess from pixels. `core/screen.py` reads macOS directly:
+**NSWorkspace** for the frontmost app, the **Accessibility API** for the focused
+window's title/bounds and the real frames of its interactive controls, and
+**AppleScript** for a browser's active-tab URL. That context is prepended to the
+screen/guide/point prompts (so Claw *knows* it's on github.com in Chrome), and
+`core/pointer.py` resolves click targets against those AX elements **before**
+falling back to the vision model — an exact centre plus a true bounding box.
+
+Lanes return `targets: [{x, y, w?, h?, label?, kind?, step?}]` in screen points
+(`point` is still populated for back-compat). The Electron overlay draws a tight
+**box** when `w`/`h` are known (a real Accessibility frame) and the old pulsing
+**ring** when only a vision point is. Needs Accessibility permission (already in
+onboarding) plus Automation for the URL; both fail soft to the old behavior.
+Knobs: the `screen_*` keys in `config.yaml`.
 
 ## Layout
 
@@ -59,7 +77,7 @@ core/
   context.py   personal context (USER.md + relevant vault notes)
   memory.py    Obsidian vault: notes, [[links]], daily log, retrieval
   stt.py       local speech-to-text (parakeet-mlx)
-  tts.py       macOS native speech (`say`)
+  tts.py       local neural speech (kokoro-mlx) + macOS `say` fallback
 config.yaml    vault path, models, voice, triggers
 voice-app/     Electron front-end (refactored from unmute-dictation) — hotkey + screen
 scripts/claw.sh  launcher: starts the OpenClaw gateway, then Claw Core
@@ -105,7 +123,22 @@ A research request lands as a linked markdown note under `~/Documents/Winterfell
   subscription hits its usage limit, Claw degrades down the provider chain and —
   only if everything is dry — speaks one honest "out of Claude quota" sentence
   instead of reading the limit notice aloud.
-- **Voice**: `tts.voice` / `tts.rate`; STT model under `stt.model`.
+- **Voice (TTS)**: `tts.engine` — `kokoro` (default) or `macos_say`.
+  `kokoro` is [kokoro-mlx](https://pypi.org/project/kokoro-mlx/): a real neural
+  voice (Kokoro-82M) running locally on the Apple GPU — keyless, offline after the
+  first model pull, and the reason Claw no longer sounds robotic. Tune it with
+  `tts.kokoro_voice` (default `af_heart`; `af_*`/`am_*` US, `bf_*`/`bm_*` UK) and
+  `tts.kokoro_speed`.
+  `tts.voice` / `tts.rate` now configure the **`say` fallback**, used when
+  `engine: macos_say` or whenever kokoro can't load or synthesize (Claw never goes
+  mute). The stock `say` voices are the old formant synth — install a premium voice
+  (System Settings → Accessibility → Spoken Content → Manage Voices) and name it in
+  `tts.voice` to make that fallback bearable. STT model under `stt.model`.
+- **Speech is streamed.** Claw speaks each sentence the moment the model finishes
+  writing it, so it starts talking *while* it is still generating instead of
+  reciting the whole reply at the end. Synthesis runs a sentence ahead of playback
+  through one persistent audio stream, so the sentences play back-to-back with no
+  gaps — and barge-in (talking over Claw) still cuts it off instantly.
 
 ## Packaging (single `.app`)
 

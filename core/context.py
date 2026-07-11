@@ -4,6 +4,12 @@ Personal context assembly.
 Every answer is grounded in (a) who Abhijeeth is + the Claw persona (seed files)
 and (b) the most relevant notes already in his Obsidian vault. This is what stops
 the fast path from feeling like a generic chatbot.
+
+For the on-screen lanes (screen/guide/point) there's a third source: `screen_block()`
+adds what macOS says is actually in front of him — the active app, window title,
+browser URL, and the real interactive elements of the focused window (core/screen.py).
+That's *knowing* the app instead of inferring it from pixels; the screenshot still
+rides along, because AX and vision cover each other's blind spots.
 """
 import pathlib
 
@@ -59,3 +65,26 @@ def system_prompt(query=None):
                 "Relevant notes from his Obsidian vault (use if helpful):\n" + recall
             )
     return "\n\n".join(parts)
+
+
+def screen_block(elements=None):
+    """
+    OS-grounded screen context for the screen/guide/point lanes: the active app,
+    window title, browser URL, and the focused window's real interactive elements
+    (see core/screen.py). Prepended to those lanes' system prompts so the model
+    KNOWS it's on github.com in Chrome instead of guessing from the pixels.
+
+    Returns "" when nothing is knowable (no Accessibility permission, no frontmost
+    app), so callers can concatenate it unconditionally. Never raises.
+    """
+    try:
+        from . import screen
+        return screen.prompt_block(elements=elements)
+    except Exception:
+        return ""
+
+
+def with_screen(system, elements=None):
+    """`system` + the screen block (when there is one). Convenience for the lanes."""
+    block = screen_block(elements=elements)
+    return f"{system}\n\n{block}" if block else system
