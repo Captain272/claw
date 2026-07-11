@@ -4,9 +4,9 @@
   "description": "Claw — voice AI companion for macOS",
   "main": "./dist/electron/main.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "env -u ELECTRON_RUN_AS_NODE electron-vite dev",
     "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "preview": "env -u ELECTRON_RUN_AS_NODE electron-vite preview",
     "compile:globe": "node scripts/build-globe-listener.js",
     "compile:whisper": "node scripts/download-whisper.js",
     "compile:llama": "node scripts/download-llama.js",
