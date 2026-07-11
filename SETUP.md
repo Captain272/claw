@@ -4,11 +4,22 @@
 
 ### Dev checkout (this repo)
 
+0. **Python deps** (once). kokoro-mlx must be installed with `--no-deps`: its
+   `misaki[en]` extra pulls `spacy-curated-transformers` → **torch (~1GB)**, which is
+   only needed for spaCy's *transformer* pipeline. Claw's voice uses the small
+   `en_core_web_sm` pipeline, so torch is never imported at runtime.
+   ```bash
+   .venv/bin/pip install -r requirements.txt   # honors the --no-deps note in the file
+   .venv/bin/pip install --no-deps kokoro-mlx
+   ```
+   The Kokoro-82M weights (~330MB) and `en_core_web_sm` (~13MB) download on first speech.
+
 1. **Start the brain + core**
    ```bash
    ./scripts/claw.sh        # starts OpenClaw gateway + Claw Core (loopback :8848)
    ```
-   First boot warms the STT model (~22s). Health: `curl localhost:8848/health`.
+   First boot warms the STT model (~22s) and the neural voice (~3s). Health:
+   `curl localhost:8848/health`.
 
 2. **Grant macOS permissions** (System Settings → Privacy & Security) to the app you
    run the trigger from (Terminal / iTerm / the Electron app):
@@ -85,6 +96,17 @@ with a daily log under `claw/daily/`.
 curl -s localhost:8848/ask -H 'content-type: application/json' \
   -d '{"text":"research the latest on MLX and save it"}'
 ```
+
+## Test the voice
+```bash
+# speak something (fire-and-forget; you should HEAR the neural voice)
+curl -s -X POST localhost:8848/speak -H 'content-type: application/json' \
+  -d '{"text":"Hey, I am Claw. Does this sound natural to you?"}'
+curl -s localhost:8848/speak/status        # {"speaking": true|false}
+curl -s -X POST localhost:8848/speak/stop  # barge-in: shut up immediately
+```
+Silent? Check `/tmp/claw-core.log` for `kokoro unavailable` — Claw falls back to
+macOS `say` rather than going mute, so a robotic voice means kokoro failed to load.
 
 ## Front-ends
 - **`core/trigger.py`** (active): lightweight global hotkey client — system-wide, verified.

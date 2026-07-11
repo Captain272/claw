@@ -5,6 +5,12 @@ The voice front-end talks to this:
   GET  /health            -> liveness
   POST /ask    {text}     -> text in, answer out (+ optional spoken reply)
   POST /listen <audio>    -> audio in -> STT -> answer -> spoken reply
+  POST /speak  {text}     -> speak text with the core voice (fire-and-forget).
+                             The in-window companion drives this per sentence so
+                             the whole app shares ONE voice (kokoro) — the
+                             renderer no longer owns a browser speech synth.
+  POST /speak/stop        -> barge-in: kill in-flight speech
+  GET  /speak/status      -> {"speaking": bool}
   GET  /jobs, /jobs/{id}  -> background agent job registry
   POST /v1/chat/completions -> OpenAI-compatible bridge onto the local `claude`
                                CLI (subscription auth, no API key). Lets local
@@ -61,21 +67,95 @@ class AskBody(BaseModel):
     save: bool | None = None
 
 
+class SpeakBody(BaseModel):
+    text: str
+    queue: bool = True     # append to the speech queue (streaming sentences)
+
+
 @app.get("/health")
 def health():
     return {"ok": True, "service": "claw-core"}
 
 
+def _answer_and_speak(text, save=None, image_path=None, history=None):
+    """
+    Answer AND speak sentence-by-sentence AS THE MODEL GENERATES.
+
+    This is the whole point of the streaming lanes: Claw must start talking on
+    the first finished sentence, not after the last one. tts.SentenceSpeaker
+    queues each sentence the moment it completes and returns immediately —
+    synthesis happens on the TTS worker thread and runs ahead of playback — so
+    speech is continuous while the model is still writing.
+
+    Lanes that can't stream (research/agent/screen/...) arrive whole; those speak
+    their `speak` summary once, exactly as before. Returns the router result.
+    """
+    tts.stop()      # new turn: whatever we were saying is stale
+    try:
+        if router.classify(text) == "think":
+            # the think lane takes 10-30s — say the ack NOW, not at the end
+            tts.speak(str(config.get("think_ack", "Let me think about that.")), queue=True)
+    except Exception:
+        pass
+
+    speaker = tts.SentenceSpeaker()
+    result = {}
+    for kind, payload in router.answer_stream(text, save=save, image_path=image_path,
+                                              history=history):
+        if kind == "delta":
+            speaker.feed(payload)      # speaks each sentence as it completes
+        else:
+            result = payload
+    speaker.flush()
+    if not speaker.spoke and result.get("speak"):   # non-streaming lane: say the summary
+        tts.speak(result["speak"], queue=True)
+    return result
+
+
 @app.post("/ask")
 def ask(body: AskBody):
     try:
-        result = router.answer(body.text, save=body.save)
+        if body.speak:
+            result = _answer_and_speak(body.text, save=body.save)
+        else:
+            result = router.answer(body.text, save=body.save)
     except Exception as e:
         return {"query": body.text, "route": None, "answer": "", "speak": "",
                 "note_path": None, "error": str(e)}
-    if body.speak and result.get("speak"):
-        tts.speak(result["speak"])
     return {"query": body.text, **result}
+
+
+@app.post("/speak")
+def speak_text(body: SpeakBody):
+    """
+    Speak text with the core voice and return immediately (fire-and-forget).
+
+    queue=true  -> append (streaming sentences play back-to-back, no overlap)
+    queue=false -> interrupt whatever is speaking and say this instead
+
+    The in-window companion calls this per streamed sentence; it used to run its
+    own browser speechSynthesis, which is why Claw sounded different (and worse)
+    in the window than everywhere else.
+    """
+    try:
+        tts.speak(body.text, queue=body.queue)
+    except Exception as e:          # a voice turn must never crash the caller
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "speaking": tts.is_speaking()}
+
+
+@app.post("/speak/stop")
+def speak_stop():
+    """Barge-in — kill in-flight speech and drop anything queued."""
+    tts.stop()
+    return {"ok": True}
+
+
+@app.get("/speak/status")
+def speak_status():
+    """Whether Claw is still talking. /speak enqueues before it returns, so a
+    client that polls this right after POSTing can never settle early."""
+    return {"speaking": tts.is_speaking()}
 
 
 @app.post("/listen")
@@ -101,7 +181,9 @@ async def listen(
     # stream=true (in-window companion): NDJSON lines so the client can show +
     # speak the reply WHILE it generates —
     #   {"type":"transcript",...} then {"type":"delta","text":...}* then {"type":"final",...}
-    # The client does its own TTS on this path, so core never speaks here.
+    # This handler never speaks: the client owns the cadence and calls POST /speak
+    # with each finished sentence as it arrives (same core voice, spoken while the
+    # model is still generating).
     if stream:
         hist = _parse_history(history)
 
@@ -166,14 +248,17 @@ async def listen(
             return {"transcript": "", "answer": "", "speak": "", "note_path": None,
                     "route": None, "error": "empty transcript"}
         try:
-            result = router.answer(transcript, save=save, image_path=image_path,
-                                   history=_parse_history(history))
+            # speak=true (hotkey trigger): speaks each sentence as it generates
+            # speak=false: the caller drives POST /speak itself
+            if speak:
+                result = _answer_and_speak(transcript, save=save, image_path=image_path,
+                                           history=_parse_history(history))
+            else:
+                result = router.answer(transcript, save=save, image_path=image_path,
+                                       history=_parse_history(history))
         except Exception as e:
             return {"transcript": transcript, "answer": "", "speak": "",
                     "note_path": None, "route": None, "error": str(e)}
-        # speak=false when the renderer does its own TTS (in-window companion)
-        if speak and result.get("speak"):
-            tts.speak(result["speak"])
         return {"transcript": transcript, **result}
     finally:
         for p in (tmp_path, image_path):
@@ -421,6 +506,12 @@ def _startup():
         stt.warm()
     except Exception as e:  # don't block server boot on model download
         print(f"[claw] STT warm failed (will lazy-load): {e}")
+    # same for the neural voice (kokoro): load the model + compile the MLX graph
+    # now, so the first sentence of the first reply doesn't pay for it
+    try:
+        tts.warm()
+    except Exception as e:
+        print(f"[claw] TTS warm failed (will lazy-load): {e}")
     # mirror OpenClaw's memory into the vault so recall sees one unified graph
     try:
         from . import sync

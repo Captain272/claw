@@ -44,7 +44,7 @@ START_SPEECH_FRAMES = 3       # consecutive speech frames to commit to "speaking
 IDLE_TIMEOUT_S = 300          # end the session after this much total silence
 ENERGY_MARGIN = 2.2           # speech threshold = noise_floor * margin
 BARGE_MULT = 1.8              # while Claw speaks, require this much more energy
-                              # to trip the VAD (so `say` doesn't barge itself in)
+                              # to trip the VAD (so Claw doesn't barge itself in)
 
 _STOP_PHRASES = re.compile(
     r"\b(that's all|thats all|stop listening|goodbye|good bye|bye claw|"
@@ -146,7 +146,7 @@ def _record_turn(proc, threshold):
         f = _read_frame(proc)
         if len(f) != FRAME_BYTES:
             break
-        # while Claw is talking, demand more energy so `say` can't trip its own gate
+        # while Claw is talking, demand more energy so its own voice can't trip the gate
         gate = threshold * (BARGE_MULT if tts.is_speaking() else 1.0)
         loud = _rms(f) > gate
 
@@ -157,7 +157,7 @@ def _record_turn(proc, threshold):
                 speech_frames += 1
                 if speech_frames >= START_SPEECH_FRAMES:
                     speaking = True
-                    tts.stop()              # barge-in: the user wins over `say`
+                    tts.stop()              # barge-in: the user wins over Claw
                     speech.extend(pre)      # include the roll-in frames
                     silence_ms = 0
             else:
@@ -195,6 +195,10 @@ def run(wake=False):
     """
     print(f"[companion] warming up{' (wake mode)' if wake else ''} …", flush=True)
     stt.warm()
+    try:
+        tts.warm()   # load the neural voice now, not on the first reply
+    except Exception as e:
+        print(f"[companion] TTS warm failed (will lazy-load): {e}", flush=True)
     if wake:
         words = config.load().get("wake_words", ["hey claw"])
         tts.speak(f"Say {words[0]} when you need me.", blocking=True)
@@ -250,7 +254,20 @@ def run(wake=False):
             print("[companion] stop phrase — session ended.", flush=True)
             return
 
-        result = router.answer(text, history=history, lane=force_lane)
+        # Speak WHILE the model generates: each finished sentence goes straight to
+        # the speech queue, so Claw answers as it thinks instead of sitting silent
+        # and then reciting the whole reply. Lanes that can't stream arrive whole
+        # and are spoken once (below), exactly as before.
+        tts.stop()   # new turn supersedes anything still being said
+        speaker = tts.SentenceSpeaker()
+        result = {}
+        for kind, payload in router.answer_stream(text, history=history, lane=force_lane):
+            if kind == "delta":
+                speaker.feed(payload)
+            else:
+                result = payload
+        speaker.flush()
+
         reply = result.get("speak") or result.get("answer") or ""
         print(f"[{result.get('route')}] {reply}", flush=True)
         if result.get("note_path"):
@@ -258,9 +275,10 @@ def run(wake=False):
         if result.get("job_id"):
             print(f"🤖 agent job {result['job_id']} running in background", flush=True)
 
-        # async speech: the next _record_turn starts immediately, so the user
-        # can talk over the reply and barge-in will cut it off
-        tts.speak(reply)
+        # queued speech is async: the next _record_turn starts immediately, so the
+        # user can talk over the reply and barge-in (tts.stop()) will cut it off
+        if not speaker.spoke and reply:
+            tts.speak(reply)
 
         history.append({"role": "user", "content": text})
         history.append({"role": "assistant", "content": result.get("answer") or reply})
