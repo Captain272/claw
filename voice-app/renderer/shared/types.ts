@@ -36,6 +36,15 @@ export interface UsageSummary {
   allTime: UsageWindow
 }
 
+/** Snapshot from main-process brain probe (onboarding disclosure). */
+export interface BrainInfo {
+  coreHealthy: boolean
+  coreMode: 'bundled' | 'python' | 'missing'
+  claudeCli: boolean
+  claudeCliPath: string | null
+  llamaServer: boolean
+}
+
 export interface ElectronAPI {
   onRecordingStart: (callback: (mode: 'dictation' | 'instruction', sessionId?: string) => void) => void
   onRecordingStop: (callback: () => void) => void
@@ -75,6 +84,12 @@ export interface ElectronAPI {
   }
   // On-demand Claw Core liveness probe (onboarding brain check)
   clawHealthCheck: () => Promise<boolean>
+  brainInfo: () => Promise<BrainInfo>
+  getVaultPath: () => Promise<string>
+  setVaultPath: (path: string) => Promise<{ ok: boolean; path?: string; coreHealthy?: boolean; error?: string }>
+  pickVaultFolder: () => Promise<{ ok: boolean; canceled?: boolean; path?: string; coreHealthy?: boolean; error?: string }>
+  getLaunchAtLogin: () => Promise<boolean>
+  setLaunchAtLogin: (enabled: boolean) => void
   // Auto-update
   onUpdateDownloaded: (callback: (version: string) => void) => void
   restartToUpdate: () => void

@@ -452,9 +452,23 @@ def _resync_loop():
 
 
 def main():
+    """Entry point (python -m core.server / the packaged claw-core binary).
+
+    Port resolution: --port flag > CLAW_PORT env > config `port` > 8848.
+    The overrides exist so a packaged/test instance can boot on a spare port
+    without touching the user's config (packaging Phase A3)."""
+    import argparse
     import uvicorn
+    parser = argparse.ArgumentParser(prog="claw-core", description="Claw Core server")
+    parser.add_argument("--port", type=int, default=None,
+                        help="listen port (overrides CLAW_PORT and config)")
+    parser.add_argument("--host", default=None,
+                        help="bind host (default: config, 127.0.0.1)")
+    args = parser.parse_args()
     c = config.load()
-    uvicorn.run(app, host=c.get("host", "127.0.0.1"), port=c.get("port", 8848))
+    port = args.port or int(os.environ.get("CLAW_PORT") or c.get("port", 8848))
+    host = args.host or c.get("host", "127.0.0.1")
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":

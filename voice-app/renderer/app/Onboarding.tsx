@@ -16,7 +16,7 @@ interface OnboardingProps {
 const POLL_MS = 1_000
 const BRAIN_HINT_AFTER_MS = 60_000
 
-const TOTAL_STEPS = 6 // welcome, mic, screen, accessibility, brain, ready
+const TOTAL_STEPS = 7 // welcome, mic, screen, accessibility, vault, brain, ready
 
 export default function Onboarding({ onComplete }: OnboardingProps) {
   const [step, setStep] = useState(0)
@@ -43,13 +43,57 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
   const screenGranted = perms.screen === 'granted'
   const a11yGranted = perms.accessibility
 
-  // ─── Brain check (step 4): poll Claw Core /health every second ───
+  // ─── Vault picker (step 4) ───
+  const [vaultPath, setVaultPath] = useState('')
+  const [vaultBusy, setVaultBusy] = useState(false)
+
+  useEffect(() => {
+    if (step !== 4) return
+    window.electronAPI.getVaultPath().then(setVaultPath).catch(() => {})
+  }, [step])
+
+  async function useDefaultVault() {
+    setVaultBusy(true)
+    try {
+      const res = await window.electronAPI.setVaultPath('~/Documents/ClawNotes')
+      if (res.ok && res.path) setVaultPath(res.path)
+    } finally { setVaultBusy(false) }
+  }
+
+  async function pickVaultFolder() {
+    setVaultBusy(true)
+    try {
+      const res = await window.electronAPI.pickVaultFolder()
+      if (res.ok && res.path) setVaultPath(res.path)
+    } finally { setVaultBusy(false) }
+  }
+
+  async function confirmVault() {
+    setVaultBusy(true)
+    try {
+      const res = await window.electronAPI.setVaultPath(vaultPath)
+      if (res.ok && res.path) setVaultPath(res.path)
+      next()
+    } finally { setVaultBusy(false) }
+  }
+
+  // ─── Brain check (step 5): poll Claw Core /health every second ───
   const [brainReady, setBrainReady] = useState(false)
   const [brainWaitedMs, setBrainWaitedMs] = useState(0)
+  const [claudeCli, setClaudeCli] = useState<boolean | null>(null)
+  const [llamaServer, setLlamaServer] = useState(false)
   const brainTimer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
-    if (step !== 4 || brainReady) {
+    if (step !== 5) return
+    window.electronAPI.brainInfo().then((info) => {
+      setClaudeCli(info.claudeCli)
+      setLlamaServer(info.llamaServer)
+    }).catch(() => {})
+  }, [step])
+
+  useEffect(() => {
+    if (step !== 5 || brainReady) {
       if (brainTimer.current) { clearInterval(brainTimer.current); brainTimer.current = null }
       return
     }
@@ -160,7 +204,49 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       onContinue={next}
     />,
 
-    // ── Step 4 · Brain check ──
+    // ── Step 4 · Vault folder ──
+    <div key="vault" className="flex flex-col items-center justify-center text-center animate-fade-up-in">
+      <div className="w-20 h-20 rounded-2xl bg-ink-07 flex items-center justify-center mb-6 text-ink-35">
+        <VaultGlyph />
+      </div>
+      <h2 className="font-display text-2xl font-extrabold text-ink mb-2 tracking-tight">
+        Where should I save notes?
+      </h2>
+      <p className="text-ink-60 text-[14px] mb-4 max-w-sm leading-relaxed">
+        Research, captures, and daily logs land here as Markdown — Obsidian-compatible.
+      </p>
+      <p className="text-[12px] font-mono text-ink-50 bg-ink-07 px-3 py-2 rounded-lg mb-6 max-w-md truncate w-full">
+        {vaultPath || '~/Documents/ClawNotes'}
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-3 mb-6">
+        <button
+          type="button"
+          disabled={vaultBusy}
+          onClick={useDefaultVault}
+          className="px-6 py-3 rounded-full border border-border bg-surface-2 text-ink font-display font-semibold text-[13px] hover:bg-surface transition-colors disabled:opacity-50"
+        >
+          Use default
+        </button>
+        <button
+          type="button"
+          disabled={vaultBusy}
+          onClick={pickVaultFolder}
+          className="px-6 py-3 rounded-full border border-border bg-surface-2 text-ink font-display font-semibold text-[13px] hover:bg-surface transition-colors disabled:opacity-50"
+        >
+          Choose folder…
+        </button>
+      </div>
+      <button
+        type="button"
+        disabled={vaultBusy || !vaultPath}
+        onClick={confirmVault}
+        className="px-10 py-3.5 rounded-full bg-accent text-white font-display font-semibold text-[14px] hover:bg-accent-hover transition-all duration-200 shadow-sm hover:shadow-md disabled:opacity-50"
+      >
+        Continue
+      </button>
+    </div>,
+
+    // ── Step 5 · Brain check ──
     <div key="brain" className="flex flex-col items-center justify-center text-center animate-fade-up-in">
       <OnboardingPuppy state={brainReady ? 'celebrating' : 'thinking'} />
       <h2 className="font-display text-2xl font-extrabold text-ink mb-2 tracking-tight">
@@ -169,8 +255,25 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       <p className="text-ink-60 text-[14px] mb-6 max-w-sm leading-relaxed">
         {brainReady
           ? 'Claw Core is up — I can hear, think, and answer.'
-          : 'Starting Claw Core — this usually takes a few seconds.'}
+          : 'Starting Claw Core — first boot can take up to a minute while the speech model loads.'}
       </p>
+
+      {claudeCli === false && (
+        <div className="px-5 py-3 rounded-xl bg-warm-soft border border-warm/15 mb-4 max-w-[400px] text-left">
+          <p className="text-[12px] text-ink-60 leading-relaxed">
+            <span className="font-display font-bold text-warm">No Claude CLI found.</span>{' '}
+            {llamaServer
+              ? 'Claw can fall back to the bundled local model for basic replies — install the '
+              : 'Install the '}
+            <button type="button" onClick={() => window.electronAPI.openExternal('https://docs.anthropic.com/en/docs/claude-code/quickstart')} className="text-accent underline underline-offset-2">
+              Claude Code CLI
+            </button>
+            {llamaServer
+              ? ' for subscription-quality answers, or add API keys in Settings.'
+              : ' and sign in — Claw uses your subscription for keyless replies. Or add API keys in Settings.'}
+          </p>
+        </div>
+      )}
 
       {brainReady ? (
         <button onClick={next} className="px-10 py-3.5 rounded-full bg-accent text-white font-display font-semibold text-[14px] hover:bg-accent-hover transition-all duration-200 shadow-sm hover:shadow-md">
@@ -187,9 +290,9 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
             <div className="px-5 py-3 rounded-xl bg-warm-soft border border-warm/15 mb-6 max-w-[400px] text-left">
               <p className="text-[12px] text-ink-60 leading-relaxed">
                 <span className="font-display font-bold text-warm">Still starting?</span>{' '}
-                Claw Core isn&apos;t answering yet. From the project folder, run{' '}
-                <code className="px-1.5 py-0.5 rounded-md bg-ink-07 font-mono text-[11px] text-ink">./scripts/claw.sh</code>{' '}
-                in a terminal — this screen will say &ldquo;Ready.&rdquo; the moment it&apos;s up.
+                Claw Core isn&apos;t answering yet. Quit and reopen Claw, or check Console.app for
+                &ldquo;claw-core&rdquo; / &ldquo;backend&rdquo; logs — this screen flips to Ready
+                the moment <code className="px-1 py-0.5 rounded bg-ink-07 font-mono text-[11px]">/health</code> responds.
               </p>
             </div>
           )}
@@ -200,7 +303,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       )}
     </div>,
 
-    // ── Step 5 · Ready: teach the two interactions ──
+    // ── Step 6 · Ready: teach the two interactions ──
     <div key="ready" className="flex flex-col items-center justify-center text-center animate-fade-up-in">
       <OnboardingPuppy state="celebrating" />
       <h2 className="font-display text-3xl font-extrabold text-ink mb-3 tracking-tight">You&apos;re all set.</h2>
@@ -392,6 +495,15 @@ function CursorGlyph() {
   return (
     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 4l7.5 16 2.2-6.3L20 11.5 4 4z" />
+    </svg>
+  )
+}
+
+function VaultGlyph() {
+  return (
+    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 20h16a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1H8l-4 4v11a1 1 0 0 0 1 1z" />
+      <path d="M12 11v6M9 14h6" />
     </svg>
   )
 }

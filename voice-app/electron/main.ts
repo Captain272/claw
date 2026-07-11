@@ -6,11 +6,13 @@ process.stderr?.on('error', (err) => {
   if ((err as NodeJS.ErrnoException).code === 'EPIPE') return
 })
 
-import { app, BrowserWindow, ipcMain, globalShortcut, shell, systemPreferences } from 'electron'
+import { app, BrowserWindow, ipcMain, globalShortcut, shell, systemPreferences, dialog } from 'electron'
 import { readFileSync, writeFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { keyboardManager, KeyboardEvent } from './keyboard'
-import { startBackend, stopBackend } from './backend'
+import { startBackend, stopBackend, restartBackend } from './backend'
+import { getBrainInfo } from './brainInfo'
+import { getVaultPath, setVaultPath } from './clawConfig'
 import { sessionManager, cleanTranscript } from './sessionManager'
 import { whisperManager } from './whisper'
 import { fasterWhisperManager } from './fasterWhisper'
@@ -117,6 +119,12 @@ function restoreSettings(): void {
   if (settings.activationMode === 'tap-toggle' || settings.activationMode === 'push-to-talk' || settings.activationMode === 'double-tap-push') {
     keyboardManager.setActivationMode(settings.activationMode)
     console.log('[main] Restored activationMode from settings:', settings.activationMode)
+  }
+  // Launch at login (macOS login item — default on for a menubar app)
+  const launchAtLogin = settings.launchAtLogin !== false
+  if (process.platform === 'darwin') {
+    app.setLoginItemSettings({ openAtLogin: launchAtLogin, openAsHidden: true })
+    console.log('[main] Restored launchAtLogin:', launchAtLogin)
   }
 }
 
@@ -660,6 +668,19 @@ function setupIPC(): void {
     return loadSettings().activationMode || 'tap-toggle'
   })
 
+  // Launch at login (macOS login item)
+  ipcMain.on('settings:launch-at-login', (_event, enabled: boolean) => {
+    console.log('[main] Launch at login changed to:', enabled)
+    saveSetting('launchAtLogin', enabled)
+    if (process.platform === 'darwin') {
+      app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: true })
+    }
+  })
+
+  ipcMain.handle('settings:get-launch-at-login', () => {
+    return loadSettings().launchAtLogin !== false // default true
+  })
+
   // Chunked transcription setting
   ipcMain.on('settings:chunked-transcription', (_event, enabled: boolean) => {
     console.log('[main] Chunked transcription changed to:', enabled)
@@ -764,6 +785,40 @@ function setupIPC(): void {
   // On-demand brain liveness probe — onboarding's "warming up my brain" step
   // polls this every second (the pushed 'claw:health' only updates every 15s).
   ipcMain.handle('claw:health-check', () => clawHealthy())
+
+  // Brain capability snapshot — core mode + claude CLI probe (onboarding disclosure).
+  ipcMain.handle('brain:info', () => getBrainInfo())
+
+  // Vault folder for Obsidian notes (~/.claw/config.yaml vault_path).
+  ipcMain.handle('claw:get-vault-path', () => getVaultPath())
+  ipcMain.handle('claw:set-vault-path', async (_event, vaultPath: string) => {
+    if (typeof vaultPath !== 'string' || !vaultPath.trim()) {
+      return { ok: false, error: 'empty path' }
+    }
+    try {
+      setVaultPath(vaultPath.trim())
+      const healthy = await restartBackend()
+      return { ok: true, path: getVaultPath(), coreHealthy: healthy }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
+  ipcMain.handle('claw:pick-vault-folder', async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const result = await dialog.showOpenDialog(win ?? undefined, {
+      title: 'Choose your notes folder',
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: getVaultPath(),
+    })
+    if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true }
+    try {
+      setVaultPath(result.filePaths[0])
+      const healthy = await restartBackend()
+      return { ok: true, path: getVaultPath(), coreHealthy: healthy }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
 }
 
 // ─── Deep Link Protocol (claw://) ───

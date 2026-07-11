@@ -1,0 +1,218 @@
+# Claw Core — default config for a fresh install.
+# Written to ~/.claw/config.yaml on first run of a packaged build (only when no
+# config exists yet). Edit that copy — this bundled template is never re-read.
+#
+# Defaults differ from a dev checkout: the vault lives in ~/Documents/ClawNotes
+# (auto-created on the first note), and the power-user extras (supermemory index,
+# OpenClaw agent gateway, personal context seeds) ship OFF — Claw works fully
+# keyless out of the box on the `claude` CLI subscription, with a vault keyword
+# scan for memory.
+
+# --- Memory (Obsidian-compatible markdown vault) ---
+vault_path: ~/Documents/ClawNotes         # created automatically on first write
+notes_subdir: claw                        # Claw writes its notes under <vault>/claw/
+daily_subdir: claw/daily                  # daily log notes
+
+# --- Personal context seeds (optional; add files that describe you) ---
+context_files: []
+context_max_chars: 6000                   # cap injected context size
+
+# --- Brain routing ---
+# Keyless by default: replies run on the local `claude` CLI (Claude subscription,
+# OAuth — no API key). Add providers to llm_chain + keys to the environment to
+# enable the hosted fast chain, then flip prefer_claude_cli to false.
+prefer_claude_cli: true
+claude_cli_fallback: true
+# CLI model tier for voice replies — sonnet balances speed/quality.
+cli_model: sonnet
+
+# Provider fallback chain — all OpenAI-compatible; tried in order. Empty on a
+# fresh install (fully keyless). Example entry:
+#   - {name: openrouter, base_url: "https://openrouter.ai/api/v1", key_env: OPENROUTER_API_KEY, model: "moonshotai/kimi-k2.6"}
+llm_chain: []
+
+# Research = Brave web search (bring your own key) + summarize via the chain.
+brave_endpoint: "https://api.search.brave.com/res/v1/web/search"
+brave_key_env: BRAVE_API_KEY
+brave_results: 6
+
+# OpenClaw agent gateway (background agent jobs) — power-user extra, off unless
+# you run one. The agent lane degrades softly when the gateway is down.
+gateway_port: 18789
+agent_timeout: 180
+
+# Vision: when you ask about what's on screen, Claw looks at a screenshot.
+vision_model: "google/gemini-2.5-flash"   # OpenRouter, vision-capable, fast
+sonar_model: "perplexity/sonar"           # research web fallback
+screen_triggers:
+  - this
+  - here
+  - on screen
+  - on my screen
+  - looking at
+  - what's this
+  - whats this
+  - this error
+  - this code
+  - this page
+  - see this
+  - read this
+  - explain this
+  - summarize this
+
+# Triggers that route to the web-grounded research lane (and persist a note):
+research_triggers:
+  - research
+  - find
+  - search
+  - look up
+  - latest
+  - news
+  - what's happening
+  - tell me about
+  - who is
+  - what is
+
+# Guide/tutor lane: step-by-step walkthroughs grounded in the live screenshot:
+guide_triggers:
+  - teach me
+  - walk me through
+  - guide me
+  - how do i
+  - show me how
+  - help me learn
+
+# Think lane: deeper reasoning with CLI tools (Read/WebSearch), ~10–30s, streamed.
+think_triggers:
+  - think about
+  - think through
+  - figure out
+  - figure out why
+  - help me understand
+  - help me understand why
+  - look into why
+  - look into how
+  - work out why
+  - dig into why
+think_model: opus                        # heavier tier for reasoning (CLI --model)
+think_timeout: 120                       # seconds — think lane hard cap
+think_tools: "Read,WebSearch"            # claude CLI --allowedTools
+think_ack: "Let me think about that."    # spoken immediately when think lane fires
+
+# Routing tie-breaker via a local OpenAI-compatible server. Empty = off.
+lane_classifier_url: ""
+
+# STT correction loop (off by default).
+stt_readback: false
+
+# Agent status: "what are my agents doing?"
+agent_status_triggers:
+  - agents doing
+  - agent status
+  - agents status
+  - my agents
+  - agent doing
+  - status of my agent
+
+# Triggers that need the OpenClaw agent (local tools / automations / schedules):
+agent_triggers:
+  - schedule
+  - remind me to
+  - automate
+  - send
+  - run
+  - open the
+  - turn on
+  - turn off
+
+# Recall = answer from your OWN notes/memory, no web:
+recall_triggers:
+  - what did i
+  - what do i
+  - what did we
+  - what have we
+  - what do you know about my
+  - what do you remember
+  - do you remember
+  - remind me what
+  - remind me about
+  - did i
+  - was i
+  - my notes on
+  - my notes about
+  - what was my
+  - what are my
+  - recall
+  - what's my
+  - whats my
+  - according to my notes
+
+# Point/click = look at the screen and move/click/type at a target:
+point_triggers:
+  - click on
+  - click the
+  - point to
+  - point at
+  - show me where
+  - press the
+  - tap the
+  - double click
+  - right click
+  - fill in
+  - type in the
+  - put the cursor
+
+# Capture = store a durable fact directly (no web, no LLM). "remember that ...".
+capture_triggers:
+  - remember that
+  - note that
+  - save this
+  - keep in mind
+  - for the record
+  - make a note
+  - don't forget
+  - dont forget
+  - jot down
+
+# --- Memory index backend ---
+# vault       -> keyword scan over the markdown vault (no deps; the default)
+# supermemory -> semantic index via a LOCAL supermemory server (power-user extra;
+#                see the repo's scripts/memory.sh). Any failure falls back to vault.
+memory_backend: vault
+supermemory_base_url: "http://127.0.0.1:8787"
+supermemory_add_path: "/v3/documents"
+supermemory_search_path: "/v3/search"
+
+# --- Second brain: OpenClaw memory sync (no-op when the workspace is absent) ---
+openclaw_workspace: ~/.openclaw/workspace
+openclaw_sync_files:
+  - USER.md
+  - IDENTITY.md
+  - SOUL.md
+  - MEMORY.md
+openclaw_sync_memory_dir: memory
+
+# --- Voice ---
+stt:
+  engine: parakeet-mlx                    # informational only (core/stt.py)
+  model: mlx-community/parakeet-tdt-0.6b-v2
+tts:
+  engine: macos_say                       # informational only (core/tts.py)
+  voice: ""                               # "" = system default; e.g. "Samantha"
+  rate: 190                               # words/min
+
+# --- Wake word (always-on companion gate) ---
+wake_words:
+  - hey claw
+  - claw
+agent_wake_words:
+  - hey claw agent
+  - claw agent
+
+# --- Server ---
+host: 127.0.0.1                           # loopback only
+port: 8848
+
+# --- Voice trigger (global hotkey client; dev-checkout scripts only) ---
+mic_index: "0"
+hold_key: alt_r

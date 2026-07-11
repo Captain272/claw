@@ -13,3 +13,5 @@ soundfile==0.14.0
 # Hotkey client + macOS integration
 pynput==1.8.2
 pyobjc-framework-Cocoa==12.2
+# Dev/build tooling (not needed at runtime)
+pyinstaller==6.16.0        # scripts/build-core.sh — packaged claw-core binary

@@ -9,6 +9,13 @@ files:
   - dist/**/*
   - package.json
 extraResources:
+  # Bundled Claw Core (PyInstaller one-folder, REVAMP A3). Build it FIRST:
+  #   ../scripts/build-core.sh   →  <repo>/core-dist/claw-core/
+  # backend.ts spawns Resources/core-dist/claw-core/claw-core when packaged.
+  - from: ../core-dist
+    to: core-dist
+    filter:
+      - "**/*"
   - from: resources/bin
     to: bin
     filter:
@@ -35,6 +42,22 @@ mac:
     - target: dir
       arch:
         - arm64
+  # ── Signing/notarization: DEFERRED until an Apple Developer account exists ──
+  # Current settings produce an UNSIGNED build (identity: null skips codesign;
+  # share ad-hoc — recipients right-click → Open past Gatekeeper).
+  # To sign + notarize once the account is ready, change to:
+  #   hardenedRuntime: true            # required by notarization
+  #   identity: "Developer ID Application: <Name> (<TEAMID>)"   # or omit and
+  #     # let electron-builder pick it up from the login keychain / CSC_LINK
+  #   notarize: true                   # electron-builder runs notarytool + staples
+  # and export before building:
+  #   CSC_LINK=/path/to/DeveloperIDApplication.p12  CSC_KEY_PASSWORD=…
+  #   APPLE_ID=… APPLE_APP_SPECIFIC_PASSWORD=… APPLE_TEAM_ID=<TEAMID>
+  # NOTE: the bundled PyInstaller core (Resources/core-dist) contains hundreds of
+  # dylibs — electron-builder deep-signs extraResources binaries, but verify with:
+  #   codesign --verify --deep --strict release/mac-arm64/Claw.app
+  #   spctl -a -vv release/mac-arm64/Claw.app   (after notarization)
+  # Entitlements (mic, screen) are already reconciled in build/entitlements.mac.plist.
   hardenedRuntime: false
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist

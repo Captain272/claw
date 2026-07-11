@@ -15,6 +15,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
   const [selectedDevice, setSelectedDevice] = useState<string>('')
   const [outputMode, setOutputMode] = useState<'paste' | 'clipboard'>('paste')
   const [launchAtLogin, setLaunchAtLogin] = useState(true)
+  const [vaultPath, setVaultPath] = useState('')
   const [soundFeedback, setSoundFeedback] = useState(true)
   const [autoPunctuation, setAutoPunctuation] = useState(true)
   const [inputLanguage, setInputLanguage] = useState<'en' | 'hinglish'>('en')
@@ -94,6 +95,8 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
     window.electronAPI.getActivationMode().then((v: string) => {
       if (v === 'tap-toggle' || v === 'push-to-talk' || v === 'double-tap-push') setActivationMode(v)
     })
+    window.electronAPI.getLaunchAtLogin().then(setLaunchAtLogin).catch(() => {})
+    window.electronAPI.getVaultPath().then(setVaultPath).catch(() => {})
     window.electronAPI.getGroqKeyStatus().then((s) => {
       setGroqKeyMasked(s.hasKey ? s.masked : null)
     })
@@ -197,6 +200,16 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
     const mode = value as 'tap-toggle' | 'push-to-talk' | 'double-tap-push'
     setActivationMode(mode)
     window.electronAPI.setActivationMode(mode)
+  }
+
+  function handleLaunchAtLoginChange(value: boolean) {
+    setLaunchAtLogin(value)
+    window.electronAPI.setLaunchAtLogin(value)
+  }
+
+  async function handlePickVault() {
+    const res = await window.electronAPI.pickVaultFolder()
+    if (res.ok && res.path) setVaultPath(res.path)
   }
 
   function handleCloudSTTChange(value: boolean) {
@@ -558,8 +571,17 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
         <SettingRow label="Auto-punctuation" description="Add punctuation automatically">
           <Toggle checked={autoPunctuation} onChange={setAutoPunctuation} />
         </SettingRow>
+        <SettingRow label="Notes folder" description={vaultPath ? vaultPath : 'Where Claw saves research and captures'}>
+          <button
+            type="button"
+            onClick={handlePickVault}
+            className="px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-ink-07 text-ink hover:bg-ink-10 transition-colors"
+          >
+            Change…
+          </button>
+        </SettingRow>
         <SettingRow label="Launch at login" description="Start Claw when you log in">
-          <Toggle checked={launchAtLogin} onChange={setLaunchAtLogin} />
+          <Toggle checked={launchAtLogin} onChange={handleLaunchAtLoginChange} />
         </SettingRow>
       </div>
 

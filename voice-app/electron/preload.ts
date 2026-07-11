@@ -116,6 +116,14 @@ const electronAPI = {
   // On-demand Claw Core liveness probe (onboarding brain check).
   clawHealthCheck: (): Promise<boolean> => ipcRenderer.invoke('claw:health-check'),
 
+  // Brain capability snapshot (core mode + claude CLI on PATH).
+  brainInfo: (): Promise<import('../renderer/shared/types').BrainInfo> =>
+    ipcRenderer.invoke('brain:info'),
+
+  getVaultPath: (): Promise<string> => ipcRenderer.invoke('claw:get-vault-path'),
+  setVaultPath: (vaultPath: string) => ipcRenderer.invoke('claw:set-vault-path', vaultPath),
+  pickVaultFolder: () => ipcRenderer.invoke('claw:pick-vault-folder'),
+
   // Companion — global Cmd+D toggles the in-window hands-free conversation.
   onCompanionToggle: (callback: () => void) => {
     ipcRenderer.on('companion:toggle', () => callback())
@@ -208,6 +216,11 @@ const electronAPI = {
     ipcRenderer.send('settings:activation-mode', mode)
   },
   getActivationMode: (): Promise<string> => ipcRenderer.invoke('settings:get-activation-mode'),
+
+  setLaunchAtLogin: (enabled: boolean) => {
+    ipcRenderer.send('settings:launch-at-login', enabled)
+  },
+  getLaunchAtLogin: (): Promise<boolean> => ipcRenderer.invoke('settings:get-launch-at-login'),
 
   // Server config
   getServerConfig: (): Promise<Record<string, unknown>> => ipcRenderer.invoke('config:get'),

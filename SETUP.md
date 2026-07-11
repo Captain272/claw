@@ -2,6 +2,8 @@
 
 ## One-time
 
+### Dev checkout (this repo)
+
 1. **Start the brain + core**
    ```bash
    ./scripts/claw.sh        # starts OpenClaw gateway + Claw Core (loopback :8848)
@@ -19,6 +21,46 @@
    ffmpeg -f avfoundation -list_devices true -i ""
    ```
    (You currently have `[0] Camo Microphone`, `[1] ULT WEAR`.)
+
+### Packaged app (unsigned dev build)
+
+1. **Build the bundled core** (once per core change, ~5 min):
+   ```bash
+   ./scripts/build-core.sh          # → core-dist/claw-core/ (~427MB)
+   ./scripts/build-core.sh --test-only   # boot /health on :8899 (reuses existing build)
+   ```
+
+2. **Build the Electron app** (from `voice-app/`):
+   ```bash
+   npm run build
+   npx electron-builder --mac dir   # unsigned folder build → voice-app/release/mac-arm64/
+   npx electron-builder --mac dmg   # optional: unsigned dmg → release/Claw-<ver>-arm64.dmg (~326MB)
+   ./scripts/test-packaged-app.sh   # boot bundled core from Claw.app on :8898
+   ```
+   Open `release/mac-arm64/Claw.app`. The app spawns `Resources/core-dist/claw-core/claw-core`
+   on launch; STT weights download to `~/.claw/models` on first use (~2.5GB).
+
+3. **Brain requirements** — keyless mode needs the [`claude` CLI](https://docs.anthropic.com/en/docs/claude-code/quickstart)
+   on PATH (Claude subscription). Onboarding warns if it's missing; bundled `llama-server` is
+   disclosed as a fallback when present. Add API keys in Settings or `~/.claw/config.yaml`
+   (`llm_chain`) as an alternative.
+
+4. **Codesign + notarize** — requires an Apple Developer account ($99/yr). When ready:
+   ```bash
+   # In voice-app/electron-builder.yml:
+   #   mac.identity: "Developer ID Application: Your Name (TEAMID)"
+   #   mac.notarize: true
+   export CSC_LINK=/path/to/DeveloperIDApplication.p12
+   export CSC_KEY_PASSWORD=...
+   export APPLE_ID=you@example.com
+   export APPLE_APP_SPECIFIC_PASSWORD=...
+   export APPLE_TEAM_ID=TEAMID
+   npx electron-builder --mac dmg
+   ```
+   Until then, share the unsigned `.app` ad-hoc; recipients may need right-click → Open.
+
+Config for packaged installs lives at `~/.claw/config.yaml` (seeded from the bundled
+`default_config.yaml` on first run). Dev checkouts keep using `<repo>/config.yaml`.
 
 ## Daily use
 

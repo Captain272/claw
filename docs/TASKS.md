@@ -55,7 +55,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
       in config.yaml; `scripts/wake.sh`; non-wake utterances dropped silently
 - [x] Cheap gate: energy VAD → local parakeet STT → tolerant prefix match
 - [x] Barge-in: `tts.stop()` on VAD trip while speaking; stop phrases kept
-- [ ] Companion auto-start (login item / launchd) so Claw is just *there*
+- [x] Companion auto-start (login item) — Settings toggle + `app.setLoginItemSettings` on macOS (REVAMP A3)
 - [x] Mic-privacy indicator via buddy state (listening vs idle)
 
 ## M4 — Screen vision, tutor mode & overlays
@@ -96,6 +96,7 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 
 ## M8 — Distribution & showcase
 - [ ] Codesign + notarize, DMG that works on a clean Mac
+- [x] PyInstaller core build + electron `extraResources` wiring (`scripts/build-core.sh`, unsigned `--dir` smoke test — REVAMP A3)
 - [x] Onboarding: permissions walkthrough (mic, accessibility, screen recording) — REVAMP A1: 5-step live-verified flow in `Onboarding.tsx` + `electron/permissions.ts`, brain check, buddy participates
 - [ ] Product showcase page (buddy, voice waveform, overlay highlights, agent spawn)
 - [ ] Demo script + recording

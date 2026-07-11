@@ -107,6 +107,19 @@ A research request lands as a linked markdown note under `~/Documents/Winterfell
   instead of reading the limit notice aloud.
 - **Voice**: `tts.voice` / `tts.rate`; STT model under `stt.model`.
 
+## Packaging (single `.app`)
+
+Packaged installs use `~/.claw/config.yaml` (seeded on first run) and ship Claw Core
+inside the app bundle:
+
+```bash
+./scripts/build-core.sh              # PyInstaller → core-dist/ (~427MB)
+cd voice-app && npm run build && npx electron-builder --mac dir
+./scripts/test-packaged-app.sh       # boot bundled core from Claw.app
+```
+
+See `SETUP.md` for codesign/notarize env vars when you have an Apple Developer account.
+
 ## Roadmap
 
 The full milestone task list lives in `docs/TASKS.md` (Clicky-class cursor buddy:

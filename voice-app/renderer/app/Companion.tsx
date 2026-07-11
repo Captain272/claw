@@ -34,6 +34,7 @@ const CHIP_POOL: { lane: string; prompts: string[] }[] = [
   { lane: 'capture', prompts: ['Remember that rent is due on the 1st', 'Remember that I parked on level 3'] },
   { lane: 'agent', prompts: ['Claw agent, research local LLM runtimes', 'Claw agent, research standing desks under $400'] },
   { lane: 'guide', prompts: ['Walk me through cropping a screenshot', 'Walk me through silencing notifications'] },
+  { lane: 'think', prompts: ['Think about why my build is failing', 'Figure out why this error happens'] },
   { lane: 'recall', prompts: ['What did I save about rent?', 'What do you remember about my projects?'] },
 ]
 
@@ -47,7 +48,8 @@ const LANE_TIPS: Record<string, string> = {
   point: 'I can walk you through anything — try “Walk me through…”',
   guide: 'I can remember things for you — try “Remember that…”',
   capture: 'Saved. Ask me later with “What did I save about…”',
-  recall: 'For bigger digs, say “Claw agent, research…” — I’ll work in the background.',
+  recall: 'For deeper reasoning, say “Think about why…” — I’ll use tools and take a moment.',
+  think: 'For background jobs, say “Claw agent, research…” — I’ll ping you when it’s done.',
   research: 'For long jobs, say “Claw agent, research…” — I’ll ping you when it’s done.',
   agent: 'While I work on that, ask “What’s on my screen?” anytime.',
   status: 'Try “Walk me through…” — I can guide you step by step.',
@@ -259,6 +261,13 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           const ev = JSON.parse(raw)
           if (ev.type === 'transcript') {
             setTurns((t) => [...t, { role: 'user', text: String(ev.transcript).trim() }])
+          } else if (ev.type === 'meta' && ev.think_ack) {
+            // Think lane: speak the ack while the model works — stay in "thinking".
+            try {
+              const u = new SpeechSynthesisUtterance(String(ev.think_ack))
+              u.rate = 1.05
+              window.speechSynthesis.speak(u)
+            } catch { /* optional */ }
           } else if (ev.type === 'delta') {
             streamed += ev.text || ''
             showPartial(streamed.trim())

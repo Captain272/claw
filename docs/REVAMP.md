@@ -238,12 +238,13 @@ Phases are ordered so each ships something usable. A- and B-phases alternate
 - [x] Exit verified: "figure out why my supermemory index was returning zero results" → route=think, tool-grounded multi-point answer + SUMMARY speech line
 
 ### Phase A3 — Single-app packaging
-- [ ] PyInstaller one-folder core build + `extraResources` wiring; drop `companion.ts` hardcoded path
-- [ ] Config search order (`~/.claw/config.yaml`) + first-run writer + vault picker
-- [ ] STT model first-run download to `~/.claw/models`
-- [ ] claude CLI probe with llama-server fallback disclosure
-- [ ] Sign + notarize; test on a clean Mac / new user account
-- [ ] Closes M8 "Codesign + notarize, DMG that works on a clean Mac", M3 auto-start (login item toggle in Settings)
+- [x] PyInstaller one-folder core build (`scripts/build-core.sh` + `claw-core.spec`) + `extraResources` wiring; `companion.ts` drops hardcoded machine path
+- [x] Config search order (`~/.claw/config.yaml`) + first-run writer from `core/default_config.yaml` + vault folder picker (onboarding + Settings)
+- [x] STT model first-run download to `~/.claw/models` (`HF_HOME` in packaged spawn + boot test)
+- [x] claude CLI probe + `brain:info` IPC + onboarding disclosure (install Claude Code / add API keys)
+- [x] Unsigned build verified 2026-07-11: `Claw-1.3.6-arm64.dmg` (326MB, core in Resources); packaged .app boots with an isolated HOME — spawns the bundled core, seeds `~/.claw/config.yaml` + `~/.claw/models`
+- [ ] Sign + notarize; test on a clean Mac / new user account — **blocked on the Apple Developer account** (exact steps in SETUP.md + electron-builder.yml comments)
+- [x] Closes M3 auto-start (login item toggle in Settings); M8 codesign still open
 - Exit: a friend installs the dmg and has a conversation in <5 minutes
 
 ### Phase A4 — Skills & showcase (stretch)
@@ -266,7 +267,7 @@ Every phase lands with its checks run, per repo rules:
 
 | Risk | Mitigation |
 |---|---|
-| PyInstaller x MLX incompatibility | fallback: ship a relocatable venv in resources (bigger, works) |
+| PyInstaller x MLX incompatibility | **resolved 2026-07-11: did not materialize.** One-folder build with `collect_all` on mlx/parakeet_mlx/librosa (Metal shaders ride as package data) boots, warms parakeet STT, and serves /health — no relocatable-venv fallback needed (kept documented in case an mlx upgrade breaks freezing) |
 | Apple Developer account needed for notarization | everything else in A3 proceeds; unsigned build shared ad-hoc for testing |
 | claude CLI quota volatility | B1 honest errors + llama fallback make it survivable |
 | Think-mode latency feels bad | spoken ack first; hard 30s budget; falls back to fast lane answer |
