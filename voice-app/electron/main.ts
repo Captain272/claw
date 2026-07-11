@@ -25,6 +25,7 @@ import { createTray, setTrayClawHealth } from './tray'
 import { features } from './featureFlags'
 import { clawHealthy, captureScreen } from './clawCore'
 import { registerPermissionsIPC } from './permissions'
+import { registerPermissionHelperIPC } from './permissionHelper'
 import { initErrorLogger, broadcastError } from './errorLogger'
 import { setApiKey, clearApiKey, hasApiKey, getMaskedKey } from './keyStore'
 import { validateApiKey } from './groq'
@@ -781,6 +782,7 @@ function setupIPC(): void {
 
   // Consolidated permission snapshot + request IPC for onboarding (A1).
   registerPermissionsIPC()
+  registerPermissionHelperIPC()
 
   // On-demand brain liveness probe — onboarding's "warming up my brain" step
   // polls this every second (the pushed 'claw:health' only updates every 15s).

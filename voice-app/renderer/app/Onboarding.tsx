@@ -130,14 +130,22 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
     refreshPerms()
   }
   async function requestScreen() {
-    // Deep-links to Privacy → Screen Recording; polling notices the grant.
+    // Registers Claw with TCC (so it appears in the list), opens System Settings,
+    // and shows the floating drag-me chip.
     try { await window.electronAPI.permissions.request('screen') } catch { /* ignore */ }
   }
   async function requestAccessibility() {
-    // prompt=true adds Claw to the Accessibility list + opens the pane.
+    // prompt=true adds Claw to the Accessibility list + opens the pane + drag chip.
     try { await window.electronAPI.permissions.request('accessibility') } catch { /* ignore */ }
     refreshPerms()
   }
+
+  // Dismiss the floating permission chip when leaving those steps.
+  useEffect(() => {
+    if (step !== 2 && step !== 3) {
+      window.electronAPI?.permissionHelper?.dismiss?.()
+    }
+  }, [step])
 
   const steps = [
     // ── Step 0 · Welcome ──
@@ -182,7 +190,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       grantedLabel="Screen recording granted"
       actionLabel="Open System Settings"
       onAction={requestScreen}
-      hint="Turn Claw on under Privacy → Screen Recording. macOS may ask you to relaunch the app — this screen updates by itself once it's on."
+      hint="Claw should appear in the list after you click Open System Settings — flip it on. If it’s missing, drag the floating Claw chip into the list. macOS may ask you to relaunch."
       skipConsequence={'Skip for now — "what’s on my screen?" won’t work.'}
       onSkip={next}
       onContinue={next}
@@ -198,7 +206,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       grantedLabel="Accessibility access granted"
       actionLabel="Open System Settings"
       onAction={requestAccessibility}
-      hint="Find Claw in the Accessibility list and flip it on — you may need to unlock with your password. This screen updates by itself."
+      hint="Find Claw in the Accessibility list and flip it on — or drag the floating Claw chip into the list. You may need to unlock with your password. This screen updates by itself."
       skipConsequence="Skip for now — Claw won't be able to click or type for you."
       onSkip={next}
       onContinue={next}
