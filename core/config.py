@@ -68,3 +68,34 @@ def load():
 
 def get(key, default=None):
     return load().get(key, default)
+
+
+def _deep_merge(base, patch):
+    for k, v in patch.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _deep_merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+def update(patch):
+    """Deep-merge `patch` into the ACTIVE config file and persist it.
+
+    Writes to config_path() — the file that actually wins the search order, which
+    on an installed machine is ~/.claw/config.yaml, NOT the repo's config.yaml.
+    Editing the repo copy there would look like it worked and change nothing.
+
+    Re-reads from disk rather than from load()'s cache so a concurrent edit isn't
+    clobbered, then busts the cache so the next load() sees the new value.
+    """
+    if yaml is None:
+        raise RuntimeError("PyYAML is required: pip install pyyaml")
+    path = config_path()
+    raw = yaml.safe_load(path.read_text()) or {}
+    _deep_merge(raw, patch)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True))
+    tmp.replace(path)            # atomic: never leave a half-written config
+    load.cache_clear()
+    return raw

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Waveform from '../widget/Waveform'
 import type { OverlayTarget } from '../shared/types'
+import { MIC_DEVICE_KEY } from './Settings'
 
 // In-window companion: captures the mic IN the app (so it has permission — unlike a
 // spawned helper), segments turns with energy VAD, sends each turn to the Claw brain
@@ -69,6 +70,34 @@ const CHIP_POOL: { lane: string; prompts: string[] }[] = [
   { lane: 'think', prompts: ['Think about why my build is failing', 'Figure out why this error happens'] },
   { lane: 'recall', prompts: ['What did I save about rent?', 'What do you remember about my projects?'] },
 ]
+
+// ─── Integrations, pitched in context (Gap 4) ───
+// Claw doesn't dump you in a settings screen. The first time a mail-ish (or
+// calendar-ish, …) request is heard, the core (core/integrations.py) says which
+// ONE integration is relevant, and we offer it right here in the conversation:
+// "Connect Gmail to Claw" — Yes / Not now / No, plus three value chips.
+// Every suppression rule (declined = forever, snoozed = N days, once per session,
+// cooldown on an ignored card) lives in the core and is persisted there, so the
+// card cannot come back to nag.
+type Requirement = { kind: string; value: string; ok: boolean; hint: string }
+type Integration = {
+  key: string
+  name: string
+  pitch: string
+  blurb: string
+  chips: string[]
+  status: string
+  connected: boolean
+  mcp_server?: string | null
+  requirements: Requirement[]
+  missing: Requirement[]
+  setup_cmd?: string | null
+  note?: string | null
+}
+/** What POST /integrations/{key}/connect returns. `ok` is the ONLY thing that
+ *  may render a connected state — a card never claims a connection the core
+ *  didn't actually make (it verifies against OpenClaw's own MCP config). */
+type ConnectResult = Integration & { ok: boolean; message: string; next_steps: string[] }
 
 // First-success toasts: the first time each lane fires, teach an ADJACENT
 // capability via the buddy bubble + an in-window toast. Seen lanes persist
@@ -183,9 +212,78 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     if (toastTimer.current) clearTimeout(toastTimer.current)
   }, [])
 
+  // ─── Integration pitch card ───
+  // One card at a time, offered by the core after a relevant utterance. The core
+  // owns every "don't nag" rule; the UI just shows what it's handed and reports
+  // the answer back.
+  const [pitch, setPitch] = useState<Integration | null>(null)
+  const [connectResult, setConnectResult] = useState<ConnectResult | null>(null)
+  const [connecting, setConnecting] = useState(false)
+  const pitchRef = useRef<Integration | null>(null)
+  // One session = one window run. The core won't re-offer the same integration
+  // within it, whatever the user does (including ignoring the card).
+  const sessionIdRef = useRef<string>(
+    (globalThis.crypto?.randomUUID?.() ?? String(Date.now())),
+  )
+
+  const probeIntegration = useCallback(async (utterance: string) => {
+    if (!utterance || pitchRef.current) return   // never stack two cards
+    try {
+      const res = await fetch(`${BRAIN}/integrations/relevant`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: utterance, session_id: sessionIdRef.current }),
+      })
+      if (!res.ok) return          // older core without the router — just no card
+      const data = await res.json()
+      if (data?.integration) {
+        pitchRef.current = data.integration
+        setPitch(data.integration)
+        setConnectResult(null)
+      }
+    } catch { /* core offline — a missing pitch card is never worth an error */ }
+  }, [])
+
+  const dismissPitch = useCallback(() => {
+    pitchRef.current = null
+    setPitch(null)
+    setConnectResult(null)
+    setConnecting(false)
+  }, [])
+
+  /** Yes — ask the core to REALLY connect it (register the toolset with the
+   *  OpenClaw brain). The card then shows exactly what the core reports: wired
+   *  up, or precisely what's still missing. It never invents a tick. */
+  const acceptPitch = useCallback(async (key: string) => {
+    setConnecting(true)
+    try {
+      const res = await fetch(`${BRAIN}/integrations/${key}/connect`, { method: 'POST' })
+      setConnectResult(await res.json())
+    } catch (e) {
+      setConnectResult({
+        ...(pitchRef.current as Integration),
+        ok: false,
+        message: `Couldn’t reach Claw Core to set that up: ${e instanceof Error ? e.message : e}`,
+        next_steps: [],
+      })
+    } finally {
+      setConnecting(false)
+    }
+  }, [])
+
+  /** Not now (snooze N days) / No (never). Both persist in the core. */
+  const refusePitch = useCallback((key: string, action: 'snooze' | 'decline') => {
+    fetch(`${BRAIN}/integrations/${key}/${action}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }).catch(() => { /* worst case it's offered once more next run */ })
+    dismissPitch()
+  }, [dismissPitch])
+
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-  }, [turns, status])
+  }, [turns, status, pitch, connectResult])
 
   const brainOnlineRef = useRef<boolean | null>(null)
   useEffect(() => {
@@ -346,6 +444,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       historyRef.current.push({ role: 'assistant', content: data.answer || reply })
       lastReplyRef.current = reply   // buddy speech bubble text
       noteLaneSuccess(data.route)    // first time this lane fired? teach an adjacent one
+      probeIntegration(said)         // mail-ish? the core offers Gmail — once, ever
 
       if (streamed) {
         flushSentences(true)      // speak whatever trails the last sentence break
@@ -359,7 +458,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
       setS('listening')
     }
-  }, [trackJob, noteLaneSuccess])
+  }, [trackJob, noteLaneSuccess, probeIntegration])
 
   // Whole-utterance speech (greeting, non-streaming lanes, chip replies).
   // After speech: back to 'listening' if the mic session is live, else idle
@@ -420,12 +519,13 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       historyRef.current.push({ role: 'assistant', content: data.answer || reply })
       lastReplyRef.current = reply
       noteLaneSuccess(data.route)
+      probeIntegration(text)   // typed asks can be mail-ish too
       speak(reply)
     } catch (e) {
       setError(`brain unreachable: ${e instanceof Error ? e.message : e}`)
       setS(streamRef.current ? 'listening' : 'idle')
     }
-  }, [trackJob, noteLaneSuccess, speak])
+  }, [trackJob, noteLaneSuccess, speak, probeIntegration])
 
   const onFrame = useCallback((input: Float32Array) => {
     // Half-duplex: ignore mic unless we're actively listening
@@ -485,7 +585,16 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     bufRef.current = []
     speakingRef.current = false
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
+      // Honour the mic chosen in Settings. It used to be ignored here entirely —
+      // the picker set component state and nothing read it — so Claw always
+      // listened through whatever macOS happened to call the default, which on a
+      // Mac mini can be a virtual device (BlackHole, Camo) that hears nothing.
+      // `ideal` rather than `exact`: if that mic has since been unplugged we fall
+      // back to the default instead of throwing and going deaf.
+      const micId = localStorage.getItem(MIC_DEVICE_KEY) || ''
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: micId ? { deviceId: { ideal: micId }, sampleRate: 16000 } : { sampleRate: 16000 },
+      })
       streamRef.current = stream
       const ctx = new AudioContext()
       ctxRef.current = ctx
@@ -578,6 +687,21 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           {status === 'thinking' && (
             <div className="flex justify-start"><div className="px-3 py-2 rounded-2xl bg-cream border border-border text-ink-35 text-[13px]">…</div></div>
           )}
+          {/* Integration pitch — offered in the flow of the conversation, right
+              under the reply that made it relevant. Never on a timer, never twice. */}
+          {pitch && (
+            <div className="flex justify-start">
+              <IntegrationCard
+                integration={pitch}
+                result={connectResult}
+                busy={connecting}
+                onYes={() => acceptPitch(pitch.key)}
+                onSnooze={() => refusePitch(pitch.key, 'snooze')}
+                onNo={() => refusePitch(pitch.key, 'decline')}
+                onDismiss={dismissPitch}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -648,6 +772,120 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
   )
 }
 
+// ── Integration pitch card ──
+// Three states, and only the core decides which:
+//   ask        — the pitch + three value chips + Yes / Not now / No
+//   connected  — ONLY when the core really registered the toolset with the
+//                OpenClaw brain and read it back from OpenClaw's own MCP config
+//   needs setup— "Yes" was honest about what's still missing (OAuth, a token…),
+//                with the exact command to run. No fake tick, ever.
+function IntegrationCard({ integration, result, busy, onYes, onSnooze, onNo, onDismiss }: {
+  integration: Integration
+  result: ConnectResult | null
+  busy: boolean
+  onYes: () => void
+  onSnooze: () => void
+  onNo: () => void
+  onDismiss: () => void
+}) {
+  const connected = !!(result?.ok && result.connected)
+  const title = result
+    ? (connected ? `${integration.name} is connected` : `${integration.name} isn’t connected yet`)
+    : integration.pitch
+
+  return (
+    <div className="w-[92%] rounded-2xl bg-cream border border-border shadow-sm p-3.5 animate-fade-up-in">
+      <div className="flex items-start gap-2.5">
+        <span className={`shrink-0 mt-[1px] w-6 h-6 rounded-full flex items-center justify-center border ${
+          connected ? 'bg-success-soft border-success/30 text-success' : 'bg-surface-2 border-border text-ink-60'}`}>
+          {connected ? <CheckIcon /> : <PlugIcon />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-semibold text-ink leading-snug">{title}</p>
+          <p className="text-[11.5px] text-ink-60 leading-snug mt-0.5">
+            {result ? result.message : integration.blurb}
+          </p>
+        </div>
+      </div>
+
+      {/* the ask */}
+      {!result && (
+        <>
+          {/* value chips — what connecting would actually unlock */}
+          <div className="flex flex-wrap gap-1.5 mt-2.5">
+            {integration.chips.map((chip) => (
+              <span
+                key={chip}
+                className="px-2.5 py-1 rounded-full bg-surface-2 border border-border text-[10.5px] font-medium text-ink-60"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5 mt-3">
+            <button
+              onClick={onYes}
+              disabled={busy}
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-ink text-white text-[11.5px] font-semibold hover:opacity-90 transition-opacity duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {busy ? 'Connecting…' : 'Yes'}
+            </button>
+            <button
+              onClick={onSnooze}
+              disabled={busy}
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-surface-2 border border-border text-[11.5px] font-medium text-ink-60 hover:text-ink hover:border-border-md hover:shadow-sm transition-all duration-150 disabled:opacity-40"
+            >
+              Not now
+            </button>
+            <button
+              onClick={onNo}
+              disabled={busy}
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full text-[11.5px] font-medium text-ink-35 hover:text-ink-60 transition-colors duration-150 disabled:opacity-40"
+            >
+              No
+            </button>
+          </div>
+        </>
+      )}
+
+      {/* the answer — connected, or exactly what's still missing */}
+      {result && (
+        <>
+          {result.next_steps.length > 0 && (
+            <ol className="mt-2.5 space-y-1.5">
+              {result.next_steps.map((step, i) => {
+                const cmd = step.startsWith('Then run: ') ? step.slice('Then run: '.length) : null
+                return (
+                  <li key={i} className="flex gap-2 text-[11.5px] text-ink-60 leading-snug">
+                    <span className="shrink-0 mt-[1px] w-4 h-4 rounded-full bg-ink-07 text-ink-60 text-[9px] font-semibold flex items-center justify-center">
+                      {i + 1}
+                    </span>
+                    {cmd ? (
+                      <code className="min-w-0 flex-1 px-2 py-1 rounded-lg bg-surface-2 border border-border font-mono text-[10.5px] text-ink overflow-x-auto whitespace-pre">
+                        {cmd}
+                      </code>
+                    ) : (
+                      <span className="min-w-0">{step}</span>
+                    )}
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+          <div className="flex items-center gap-1.5 mt-3">
+            <button
+              onClick={onDismiss}
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-surface-2 border border-border text-[11.5px] font-medium text-ink-60 hover:text-ink hover:border-border-md hover:shadow-sm transition-all duration-150"
+            >
+              {connected ? 'Nice' : 'Got it'}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── helpers ──
 
 /** First words of the answer's step 1 — used as the overlay highlight caption.
@@ -711,4 +949,18 @@ function MicIcon() {
 }
 function StopIcon() {
   return <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.5" /></svg>
+}
+function PlugIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 1.5v3M10 1.5v3" /><path d="M3.5 4.5h9v2.5a4.5 4.5 0 0 1-9 0V4.5Z" /><path d="M8 11.5v3" />
+    </svg>
+  )
+}
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 8.5l3.5 3.5L13 4.5" />
+    </svg>
+  )
 }

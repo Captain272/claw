@@ -2,11 +2,13 @@ import { useState, useEffect } from 'react'
 import Companion from './Companion'
 import History from './History'
 import Voice from './Voice'
+import Skills from './Skills'
+import Agents from './Agents'
 import Settings from './Settings'
 import Privacy from './Privacy'
 import Onboarding from './Onboarding'
 
-type Tab = 'companion' | 'history' | 'voice' | 'settings' | 'privacy'
+type Tab = 'companion' | 'history' | 'voice' | 'skills' | 'agents' | 'settings' | 'privacy'
 
 type AppView = 'loading' | 'onboarding' | 'main'
 
@@ -130,6 +132,18 @@ export default function App() {
             onClick={() => setActiveTab('voice')}
           />
           <SidebarButton
+            icon={<SkillsIcon />}
+            label="Skills"
+            active={activeTab === 'skills'}
+            onClick={() => setActiveTab('skills')}
+          />
+          <SidebarButton
+            icon={<AgentsIcon />}
+            label="Agents"
+            active={activeTab === 'agents'}
+            onClick={() => setActiveTab('agents')}
+          />
+          <SidebarButton
             icon={<SettingsIcon />}
             label="Settings"
             active={activeTab === 'settings'}
@@ -168,6 +182,8 @@ export default function App() {
           {activeTab === 'companion' && <Companion triggerSignal={companionTrigger} />}
           {activeTab === 'history' && <History />}
           {activeTab === 'voice' && <Voice dictationKey={dictationKey} />}
+          {activeTab === 'skills' && <Skills />}
+          {activeTab === 'agents' && <Agents />}
           {activeTab === 'settings' && <Settings onDictationKeyChange={setDictationKey} />}
           {activeTab === 'privacy' && <Privacy />}
         </div>
@@ -219,6 +235,24 @@ function VoiceIcon() {
       <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" />
       <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0" />
       <line x1="8" y1="12" x2="8" y2="14.5" />
+    </svg>
+  )
+}
+
+function SkillsIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 1.5l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.3l-3.8 2 .7-4.3-3.1-3 4.3-.6z" />
+    </svg>
+  )
+}
+
+function AgentsIcon() {
+  // A little robot: saved agents are the ones that go and do things on their own.
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5.5" width="10" height="8" rx="2" />
+      <path d="M8 2v3.5M5.8 9h.01M10.2 9h.01M6 13.5v1M10 13.5v1" />
     </svg>
   )
 }

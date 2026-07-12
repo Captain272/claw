@@ -17,6 +17,18 @@ daily_subdir: claw/daily                  # daily log notes
 context_files: []
 context_max_chars: 6000                   # cap injected context size
 
+# --- Skills Library (core/skills.py) ---
+# `.md` skill packs in ~/.claw/skills/ (YAML front-matter + a markdown body). The
+# body of every ACTIVE skill is injected into the system prompt, so switching one
+# on in the Settings gallery really does change replies — and agent jobs. The
+# bundled first-party skills (incl. the always-on Claw persona) are copied in on
+# first run.
+skills_dir: ~/.claw/skills
+skills_max_chars: 6000                    # hard cap on the whole injected block
+skill_max_chars: 3000                     # per-skill cap (always_on skills are never trimmed)
+skills_auto_trigger: true                 # an inactive skill whose `triggers` match
+                                          # the query is armed for that turn only
+
 # --- Brain routing ---
 # Keyless by default: replies run on the local `claude` CLI (Claude subscription,
 # OAuth — no API key). Add providers to llm_chain + keys to the environment to
@@ -40,6 +52,22 @@ brave_results: 6
 # you run one. The agent lane degrades softly when the gateway is down.
 gateway_port: 18789
 agent_timeout: 180
+
+# Saved agents (core/agents.py) — named, re-runnable, schedulable background jobs.
+# One markdown file per agent in `agents_dir` (front-matter = name/description/
+# schedule/enabled, body = the prompt). They run through the SAME core/jobs.py
+# machinery as a one-shot agent turn; there is no second job system.
+#
+# The scheduler is one thread inside the core — a laptop, not a cron server.
+# Nothing fires while Claw is quit or the Mac is asleep. A run whose slot passed
+# while we were down is either run LATE (agent_catchup: true — recorded with
+# `late_by`) or recorded as `status: missed` (false). It is never silently dropped.
+agents_dir: ~/.claw/agents
+agents_enabled: true
+agent_tick_seconds: 30           # firing accuracy is +/- one tick
+agent_history_max: 20            # runs kept per agent
+agent_catchup: true
+agent_missed_grace_seconds: 900  # later than this past its slot = a missed run
 
 # Screen awareness (OS-grounded — core/screen.py): NSWorkspace gives the frontmost
 # app, the Accessibility API gives the focused window + the REAL frames of its
@@ -115,6 +143,33 @@ think_model: opus                        # heavier tier for reasoning (CLI --mod
 think_timeout: 120                       # seconds — think lane hard cap
 think_tools: "Read,WebSearch"            # claude CLI --allowedTools
 think_ack: "Let me think about that."    # spoken immediately when think lane fires
+
+# Fast-lane SELF-ESCALATION (Gap 6): the fast lane is one `claude -p` shot with no
+# tools — when a question really needs a lookup, a file read or several steps, it
+# used to answer thin and confident. It can now promote itself to the think lane.
+# The decision is free: the fast prompt asks the model to reply with the sentinel
+# (and nothing else) instead of guessing, so the signal rides in the reply — no
+# extra call, no added latency on a normal question. `escalate_triggers` is a
+# narrow local pre-check that skips even that wasted shot for the obvious cases.
+# On escalation Claw speaks `escalate_ack` immediately, once, so you're not left
+# in silence; a think failure or quota outage fails soft back to a fast answer.
+escalate: true
+escalate_ack: "Let me actually look into that."
+escalate_sentinel: "NEED_TOOLS"
+escalate_triggers:                       # keep TIGHT — a false positive costs 10-30s
+  - read the file
+  - look at the file
+  - what's in the file
+  - whats in the file
+  - check the file
+  - in my repo
+  - in my codebase
+  - in this repo
+  - check the logs
+# Feed the live OS screen block (app / window / URL / real AX controls) to the FAST
+# lane too, not just screen+guide+point — replies were starved of context. Cached,
+# so a warm call costs ~0. Set false to keep the fast lane screen-blind.
+fast_screen_context: true
 
 # Routing tie-breaker via a local OpenAI-compatible server. Empty = off.
 lane_classifier_url: ""
@@ -204,7 +259,8 @@ supermemory_search_path: "/v3/search"
 openclaw_workspace: ~/.openclaw/workspace
 openclaw_sync_files:
   - USER.md
-  - IDENTITY.md
+  # IDENTITY.md is NOT mirrored — that's OpenClaw's persona (lobster + emoji).
+  # Claw's persona is an always-on skill in ~/.claw/skills/.
   - SOUL.md
   - MEMORY.md
 openclaw_sync_memory_dir: memory
@@ -222,6 +278,21 @@ tts:
   # Manage Voices) makes this fallback sound far better than the stock default.
   voice: ""                               # "" = system default; e.g. "Samantha"
   rate: 190                               # words/min (`say` only)
+
+# --- Integrations (contextual pitch cards — core/integrations.py) ---
+# Claw PITCHES an integration in context ("Connect Gmail to Claw" — Yes / Not now /
+# No) the first time a mail-ish (calendar-ish, …) request is heard, not on a timer
+# and never from a settings screen. It never fakes a connection: "Yes" registers the
+# integration's MCP server with the OpenClaw brain (`openclaw mcp set`) once its
+# prerequisites really exist, and otherwise says exactly what's still missing.
+integrations_enabled: true
+integration_snooze_days: 14               # "Not now" — stay quiet for N days
+integration_ask_cooldown_days: 7          # gap before re-offering an ignored card
+# Per-key overrides for the built-ins (gmail, google_calendar, notion, linear):
+#   integrations:
+#     linear: {enabled: false}            # never pitch it
+#     gmail: {mcp: {server: gmail, spec: {command: npx, args: [-y, your-gmail-mcp]}}}
+integrations: {}
 
 # --- Wake word (always-on companion gate) ---
 wake_words:

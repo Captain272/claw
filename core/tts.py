@@ -88,6 +88,7 @@ _GEN = 0            # bumped by stop() — invalidates queued + in-flight speech
 _PENDING = 0        # utterances queued or in flight (synth + playback)
 _PLAYING = False    # samples are being written to the device right now
 _STREAM = None      # the one persistent sounddevice OutputStream
+_STREAM_DEV = None  # the device index _STREAM was opened on (see _output_stream)
 _TEXT_Q = Queue()   # (gen, text)    -> synth thread
 _AUDIO_Q = Queue()  # (gen, samples) -> play thread
 _WORKERS = False
@@ -182,14 +183,101 @@ def _unlink(path):
         pass
 
 
+def _resolve_output_device(sd):
+    """config `tts.output_device` -> a sounddevice index, or None for the system
+    default. Matched by NAME (substring, case-insensitive) rather than index:
+    indices are reassigned whenever a device connects or drops, so a saved index
+    silently starts pointing at a different speaker."""
+    want = _cfg().get("output_device")
+    if not want:
+        return None
+    want = str(want).strip().lower()
+    try:
+        for i, d in enumerate(sd.query_devices()):
+            if d.get("max_output_channels", 0) > 0 and want in str(d.get("name", "")).lower():
+                return i
+    except Exception:
+        pass
+    print(f"[claw] TTS: output device {want!r} not found — using system default", flush=True)
+    return None
+
+
+def list_devices():
+    """-> {"outputs": [{index, name, default}], "inputs": [...], "selected": str|None}.
+    Used by the Settings audio pickers."""
+    out, ins = [], []
+    try:
+        import sounddevice as sd
+        default_out, default_in = None, None
+        try:
+            default_in, default_out = sd.default.device
+        except Exception:
+            pass
+        for i, d in enumerate(sd.query_devices()):
+            name = str(d.get("name", ""))
+            if d.get("max_output_channels", 0) > 0:
+                out.append({"index": i, "name": name, "default": i == default_out})
+            if d.get("max_input_channels", 0) > 0:
+                ins.append({"index": i, "name": name, "default": i == default_in})
+    except Exception as e:
+        print(f"[claw] TTS: cannot enumerate audio devices ({e})", flush=True)
+    return {"outputs": out, "inputs": ins, "selected": _cfg().get("output_device")}
+
+
+def set_output_device(name):
+    """Persist the speaker choice and drop the open stream so the NEXT utterance
+    opens on the new device. `name` = '' / None -> system default."""
+    config.update({"tts": {"output_device": name or None}})
+    global _STREAM
+    with _LOCK:
+        stream, _STREAM = _STREAM, None
+    if stream is not None:
+        try:
+            stream.abort()
+            stream.close()
+        except Exception:
+            pass
+    return True
+
+
+def _target_device(sd):
+    """The device the NEXT utterance should open on: the explicit config choice,
+    else whatever macOS currently calls the default output."""
+    pinned = _resolve_output_device(sd)
+    if pinned is not None:
+        return pinned
+    try:
+        return sd.default.device[1]      # (input, output)
+    except Exception:
+        return None
+
+
 def _output_stream():
     """The single persistent output stream. Opened on first speech and kept —
     re-opening the device costs ~1s, and paying that between sentences is what
-    made streamed speech choppy."""
-    global _STREAM
+    made streamed speech choppy.
+
+    But "keep it forever" was too literal: the stream stayed bound to whatever
+    device was default when it FIRST opened, so plugging in headphones mid-session
+    left Claw still talking to the speakers. We now re-check the target device
+    between utterances (never mid-sentence) and reopen only when it actually
+    moved — so the common case still pays nothing."""
+    global _STREAM, _STREAM_DEV
+    import sounddevice as sd
+    target = _target_device(sd)
+
+    if _STREAM is not None and target != _STREAM_DEV:
+        try:
+            _STREAM.abort()
+            _STREAM.close()
+        except Exception:
+            pass
+        _STREAM = None
+
     if _STREAM is None:
-        import sounddevice as sd
-        _STREAM = sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32")
+        _STREAM = sd.OutputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                  device=target)
+        _STREAM_DEV = target
     if not _STREAM.active:
         _STREAM.start()          # first use, or restart after a stop()/abort()
     return _STREAM

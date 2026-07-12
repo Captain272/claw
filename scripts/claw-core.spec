@@ -10,13 +10,16 @@
 # ~/.claw/models for packaged builds so the download lands in a user dir.
 
 import os
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 repo = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 datas = [
     # bundled default config template (core/config.py first-run writer)
     (os.path.join(repo, "core", "default_config.yaml"), "core"),
+    # bundled first-party skills (core/skills.py seeds these into ~/.claw/skills/
+    # on first run — without them the Skills gallery ships empty)
+    (os.path.join(repo, "core", "skills_seed"), os.path.join("core", "skills_seed")),
 ]
 binaries = []
 hiddenimports = []
@@ -24,15 +27,40 @@ hiddenimports = []
 # Packages with data files / dynamic imports that static analysis misses.
 # mlx ships Metal shader libraries (lib/mlx.metallib) as package data — the
 # documented PyInstaller x MLX risk; collect_all brings them along.
-for pkg in ("mlx", "parakeet_mlx", "librosa", "soundfile", "huggingface_hub", "dacite"):
+#
+# The voice half is the fragile part and every entry below is load-bearing:
+#   sounddevice  ships its own libportaudio dylib as package DATA — miss it and
+#                the packaged Claw is silent (it would still "speak", to nothing).
+#   kokoro_mlx   the neural voice itself.
+#   misaki       kokoro's English G2P. Imported LAZILY inside generate(), so static
+#                analysis never sees it; without it kokoro raises and Claw degrades
+#                to the robotic `say` voice — the exact regression we just fixed.
+#   spacy/thinc/en_core_web_sm  misaki's POS tagger. spacy resolves its pipelines
+#                through entry points, hence copy_metadata below.
+for pkg in ("mlx", "parakeet_mlx", "librosa", "soundfile", "huggingface_hub", "dacite",
+            "sounddevice", "kokoro_mlx", "misaki", "spacy", "thinc", "en_core_web_sm"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
 
+# spacy/catalogue look their registries up through installed-distribution metadata,
+# which PyInstaller does not ship by default.
+for pkg in ("spacy", "thinc", "catalogue", "en_core_web_sm"):
+    try:
+        datas += copy_metadata(pkg)
+    except Exception:
+        pass
+
 # uvicorn/fastapi pick loops+protocols at runtime via string lookups.
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += ["fastapi", "python_multipart", "multipart", "yaml", "requests"]
+
+# core/screen.py reads macOS through pyobjc, and imports these INSIDE functions
+# (so the AX walk stays optional and fails soft) — invisible to static analysis.
+# Without them the packaged Claw can name the frontmost app and nothing else:
+# no window title, no URL, no elements, no boxes.
+hiddenimports += ["AppKit", "ApplicationServices", "Quartz", "Foundation", "objc"]
 
 a = Analysis(
     [os.path.join(repo, "core", "__main__.py")],

@@ -119,7 +119,7 @@ const electronAPI = {
     ready: () => ipcRenderer.send('permission-helper:ready'),
     dragStart: () => ipcRenderer.send('permission-helper:drag-start'),
     dismiss: () => ipcRenderer.send('permission-helper:dismiss'),
-    onShow: (callback: (payload: { kind: 'screen' | 'accessibility'; label: string }) => void) => {
+    onShow: (callback: (payload: { kind: 'screen' | 'accessibility'; appName: string; isDev: boolean; iconDataUrl: string }) => void) => {
       ipcRenderer.on('permission-helper:show', (_event, payload) => callback(payload))
     },
   },
@@ -254,6 +254,48 @@ const electronAPI = {
       ipcRenderer.send('buddy:toggle')
     }
   },
+
+  // Notch island — ambient status pinned under the notch (electron/notch.ts).
+  // setState relays renderer→main→notch window. NOTE: the island ALSO listens to
+  // the existing 'buddy:set-state' relay, so anything already driving the buddy
+  // drives the notch too; this channel is for talking to it explicitly.
+  // setRect/onHover are the click-through dance: the window is click-through, and
+  // the island reports its own rect so the main process can hit-test the cursor
+  // against it and make the window interactive only while the cursor is on the art
+  // (see the note at the top of electron/notch.ts).
+  notch: {
+    onState: (callback: (payload: { state: string; text?: string }) => void) => {
+      ipcRenderer.on('notch:state', (_event, payload) => callback(payload))
+    },
+    setState: (state: string, text?: string) => {
+      ipcRenderer.send('notch:set-state', state, text)
+    },
+    ready: () => {
+      ipcRenderer.send('notch:ready')
+    },
+    setRect: (rect: { x: number; y: number; w: number; h: number }) => {
+      ipcRenderer.send('notch:rect', rect)
+    },
+    onHover: (callback: (hovering: boolean) => void) => {
+      ipcRenderer.on('notch:hover', (_event, hovering) => callback(hovering))
+    },
+    click: () => {
+      ipcRenderer.send('notch:click')
+    }
+  },
+
+  // Presence surface — which ambient status surface is live:
+  // 'notch' (default) | 'menubar' (the tray text pill) | 'buddy-only'.
+  // The buddy is a SEPARATE preference (getBuddyEnabled/setBuddyEnabled) — the
+  // puppy and the island coexist.
+  setPresenceMode: (mode: 'notch' | 'menubar' | 'buddy-only') => {
+    ipcRenderer.send('settings:presence-mode', mode)
+  },
+  getPresenceMode: (): Promise<string> => ipcRenderer.invoke('settings:get-presence-mode'),
+  setBuddyEnabled: (enabled: boolean) => {
+    ipcRenderer.send('settings:buddy-enabled', enabled)
+  },
+  getBuddyEnabled: (): Promise<boolean> => ipcRenderer.invoke('settings:get-buddy-enabled'),
 
   // Tutor overlay — highlight what Claw is pointing at. Pass `targets` (from the
   // core's `targets` contract): each one with a real w/h (an Accessibility hit) is

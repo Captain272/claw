@@ -11,8 +11,8 @@ import path from 'path'
 import fs from 'fs'
 
 const isProduction = app.isPackaged
-const HELPER_W = 320
-const HELPER_H = 88
+const HELPER_W = 340
+const HELPER_H = 116
 
 export type PermissionHelperKind = 'screen' | 'accessibility'
 
@@ -119,8 +119,20 @@ export async function showPermissionHelper(kind: PermissionHelperKind): Promise<
   await helperReadyPromise
   if (!helperWindow || helperWindow.isDestroyed()) return
 
-  const label = app.isPackaged ? 'Claw' : 'Electron (Claw in dev)'
-  helperWindow.webContents.send('permission-helper:show', { kind, label })
+  // Claw always speaks as Claw — but the ROW has to carry the name macOS will
+  // actually print in the privacy list, which in a dev checkout is "Electron"
+  // (the bundle really is Electron.app). Conflating the two made the card
+  // introduce itself as "I'm Electron", which is both odd and off-brand.
+  const appName = app.isPackaged ? 'Claw' : 'Electron'
+  const isDev = !app.isPackaged
+  // CLAW's icon, deliberately — not the bundle's. Asking macOS for the dev
+  // bundle's icon (app.getFileIcon on Electron.app) hands back a blank square,
+  // and even when it doesn't, showing Electron's atom on Claw's own card is a
+  // brand leak. The NAME carries findability; the ICON carries identity.
+  let iconDataUrl = ''
+  const icon = dragIcon()
+  if (!icon.isEmpty()) iconDataUrl = icon.toDataURL()
+  helperWindow.webContents.send('permission-helper:show', { kind, appName, isDev, iconDataUrl })
   helperWindow.showInactive()
   helperWindow.setAlwaysOnTop(true, 'screen-saver')
   helperWindow.moveTop()

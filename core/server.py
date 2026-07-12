@@ -12,6 +12,12 @@ The voice front-end talks to this:
   POST /speak/stop        -> barge-in: kill in-flight speech
   GET  /speak/status      -> {"speaking": bool}
   GET  /jobs, /jobs/{id}  -> background agent job registry
+  GET  /skills            -> the Skills Library (gallery: cards + active flags)
+  POST /skills            -> create a skill (.md written to ~/.claw/skills/)
+  POST /skills/{name}/activate | /deactivate
+                          -> toggle a skill. An ACTIVE skill's body is injected
+                             into the system prompt (core/context.py) — it
+                             changes real replies, not just a UI switch.
   POST /v1/chat/completions -> OpenAI-compatible bridge onto the local `claude`
                                CLI (subscription auth, no API key). Lets local
                                tools that speak the OpenAI protocol — e.g. the
@@ -40,9 +46,16 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from . import config, fast, jobs, router, stt, tts
+from . import agents, config, fast, integrations, jobs, router, skills, stt, tts
 
 app = FastAPI(title="Claw Core")
+# Integration pitches (Connect Gmail / Calendar / Notion / Linear). The routes
+# live in core/integrations.py so the registry, its persisted decline/snooze
+# state and its endpoints all stay in one file.
+app.include_router(integrations.router)
+# Saved, re-runnable, schedulable agents (~/.claw/agents/*.md). The router carries
+# its own on_startup hook, so including it is also what ARMS the scheduler.
+app.include_router(agents.api)
 
 # The in-window companion (renderer) calls this over loopback from a different origin
 # (the vite dev server / file://), so allow cross-origin. Loopback-bound anyway.
@@ -156,6 +169,29 @@ def speak_status():
     """Whether Claw is still talking. /speak enqueues before it returns, so a
     client that polls this right after POSTing can never settle early."""
     return {"speaking": tts.is_speaking()}
+
+
+@app.get("/audio/devices")
+def audio_devices():
+    """Every audio device the core can see, for the Settings pickers.
+
+    Note the split: the OUTPUT device is the core's to choose (it owns the voice),
+    but the INPUT device is the Electron renderer's — the mic is captured in the
+    browser via getUserMedia, so the core only lists inputs for reference.
+    """
+    return tts.list_devices()
+
+
+class OutputDeviceBody(BaseModel):
+    device: str | None = None      # substring of the device name; None = system default
+
+
+@app.post("/audio/output")
+def audio_output(body: OutputDeviceBody):
+    """Choose the speaker Claw talks through. Takes effect on the next utterance
+    (the open stream is dropped, not the one mid-sentence)."""
+    tts.set_output_device(body.device)
+    return {"ok": True, "device": body.device}
 
 
 @app.post("/listen")
@@ -484,6 +520,147 @@ async def chat_completions(request: Request):
     return _completion_json(model, content)
 
 
+# ---- Skills Library (core/skills.py) ----
+
+class SkillBody(BaseModel):
+    """POST /skills — `body` is the markdown instruction text; it IS the skill."""
+    name: str
+    body: str
+    category: str = "General"
+    description: str = ""
+    author: str = "You"
+    triggers: list[str] = []
+    bullets: list[str] = []
+    activate: bool = False
+
+
+class SkillPatch(BaseModel):
+    """PUT /skills/{name} — every field optional; omitted ones keep their value."""
+    name: str | None = None
+    body: str | None = None
+    category: str | None = None
+    description: str | None = None
+    author: str | None = None
+    triggers: list[str] | None = None
+    bullets: list[str] | None = None
+
+
+class SkillRequest(BaseModel):
+    """POST /skills/author — "a skill that checks my backtests for lookahead"."""
+    request: str
+    author: str = "You"
+    activate: bool = True
+
+
+def _card(s):
+    """A skill minus its body — what the gallery needs (bodies are big)."""
+    return {k: v for k, v in s.items() if k != "body"}
+
+
+@app.get("/skills")
+def get_skills():
+    """
+    The gallery: every skill in ~/.claw/skills/, its category/description/bullets,
+    and whether it's active. `categories` is the filter list for the UI.
+    Bodies are omitted (use GET /skills/{name} for one).
+    """
+    items = skills.list_skills()
+    return {"skills": [_card(s) for s in items],
+            "categories": skills.CATEGORIES,
+            "active": [s["id"] for s in items if s["active"]]}
+
+
+@app.get("/skills/{name}")
+def get_skill(name: str):
+    """One skill, body included."""
+    s = skills.get(name)
+    if s is None:
+        return JSONResponse({"error": f"unknown skill: {name}"}, status_code=404)
+    return s
+
+
+@app.post("/skills")
+def create_skill(body: SkillBody):
+    """Create a skill — writes ~/.claw/skills/<slug>.md and returns the card."""
+    try:
+        s = skills.create_skill(
+            name=body.name, body=body.body, category=body.category,
+            description=body.description, author=body.author,
+            triggers=body.triggers, bullets=body.bullets,
+            activate_now=body.activate,
+        )
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:                      # disk full, permissions, …
+        return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=500)
+    return _card(s)
+
+
+@app.post("/skills/author")
+def author_skill(body: SkillRequest):
+    """
+    Write a skill from a plain-language request — the "make a skill that…" flow,
+    used by the Create form's "let Claw write it" button and by the voice lane.
+    The local `claude` CLI drafts the front-matter + body; core/skills.py validates
+    it and writes the file. Slow (a CLI turn), so the UI must show a spinner.
+    """
+    try:
+        s = skills.create_from_request(body.request, author=body.author,
+                                       activate_now=body.activate)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=500)
+    return s        # body included: the user should see what was written for them
+
+
+@app.put("/skills/{name}")
+def edit_skill(name: str, body: SkillPatch):
+    """Edit a skill in place. The id/filename never changes, so it stays active."""
+    fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        s = skills.update_skill(name, **fields)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=500)
+    if s is None:
+        return JSONResponse({"error": f"unknown skill: {name}"}, status_code=404)
+    return s
+
+
+@app.delete("/skills/{name}")
+def remove_skill(name: str):
+    """Delete a skill's .md. always_on skills (the Claw persona) refuse."""
+    try:
+        s = skills.delete_skill(name)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=500)
+    if s is None:
+        return JSONResponse({"error": f"unknown skill: {name}"}, status_code=404)
+    return {"ok": True, "deleted": _card(s)}
+
+
+@app.post("/skills/{name}/activate")
+def activate_skill(name: str):
+    """Switch a skill on — its body now rides into every reply and agent job."""
+    s = skills.activate(name)
+    if s is None:
+        return JSONResponse({"error": f"unknown skill: {name}"}, status_code=404)
+    return _card(s)
+
+
+@app.post("/skills/{name}/deactivate")
+def deactivate_skill(name: str):
+    """Switch a skill off. always_on skills (the Claw persona) stay on."""
+    s = skills.deactivate(name)
+    if s is None:
+        return JSONResponse({"error": f"unknown skill: {name}"}, status_code=404)
+    return _card(s)
+
+
 @app.get("/jobs")
 def list_jobs():
     """All background agent jobs, newest first."""
@@ -501,6 +678,14 @@ def get_job(job_id: str):
 
 @app.on_event("startup")
 def _startup():
+    # first run: seed the bundled first-party skills into ~/.claw/skills/ so the
+    # gallery is never empty (same pattern as the config template in core/config.py)
+    try:
+        skills.seed_defaults()
+        print(f"[claw] skills: {len(skills.active_skills())} active "
+              f"of {len(skills.list_skills())}")
+    except Exception as e:
+        print(f"[claw] skills unavailable (continuing without): {e}")
     # warm the STT model so the first voice request isn't slow
     try:
         stt.warm()

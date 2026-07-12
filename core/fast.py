@@ -123,6 +123,31 @@ def claude_cli(system, user, history=None, timeout=120):
 
 _STREAM_HOLDBACK = 160  # chars withheld until we know the reply isn't a quota notice
 
+# The `claude` CLI can prepend a <system-reminder> block to its FIRST text delta.
+# Deltas are SPOKEN — so without this, Claw reads the harness's private note to
+# itself out loud ("Whenever you provide a bulleted or numbered list, yo…").
+# It's scaffolding, not an answer; it never reaches the user.
+_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>\s*",
+                          re.DOTALL | re.IGNORECASE)
+_REMINDER_OPEN_RE = re.compile(r"<system-reminder>", re.IGNORECASE)
+_REMINDER_MAX = 4000    # give up waiting for a close tag rather than buffer forever
+
+
+def _scrub_reminders(text):
+    """Strip complete <system-reminder> blocks. An UNCLOSED one at the end (we
+    flushed mid-block) is cut from the opening tag on — better to lose a few
+    words than to speak the scaffolding."""
+    text = _REMINDER_RE.sub("", text)
+    m = _REMINDER_OPEN_RE.search(text)
+    return text[:m.start()] if m else text
+
+
+def _reminder_incomplete(buffer):
+    """True while a reminder block is open and might still close — hold the flush."""
+    return (_REMINDER_OPEN_RE.search(buffer)
+            and "</system-reminder>" not in buffer.lower()
+            and len(buffer) < _REMINDER_MAX)
+
 
 def claude_cli_stream(system, user, history=None):
     """
@@ -167,10 +192,15 @@ def claude_cli_stream(system, user, history=None):
                         else:
                             buffer += delta["text"]
                             _quota_check(buffer)
+                            if _reminder_incomplete(buffer):
+                                continue      # wait for </system-reminder> to land
                             if len(buffer) >= _STREAM_HOLDBACK:
-                                flushed, yielded = True, True
-                                yield buffer
+                                cleaned = _scrub_reminders(buffer)
+                                flushed = True
                                 buffer = ""
+                                if cleaned:
+                                    yielded = True
+                                    yield cleaned
             elif obj.get("type") == "result":
                 result_text = (obj.get("result") or "").strip()
     finally:
@@ -184,10 +214,12 @@ def claude_cli_stream(system, user, history=None):
     # a quota notice may land as the buffered head, the final result, or stderr
     _quota_check(buffer or result_text)
     _quota_check(stderr_txt)
+    buffer = _scrub_reminders(buffer)
     if buffer:  # short reply that never reached the flush threshold
         yielded = True
         yield buffer
     if not yielded:
+        result_text = _scrub_reminders(result_text)
         if not result_text:
             raise AllProvidersFailed(f"claude cli stream empty: {stderr_txt[-200:]}")
         yield result_text
@@ -278,10 +310,15 @@ def claude_cli_think_stream(system, user, history=None):
                         else:
                             buffer += delta["text"]
                             _quota_check(buffer)
+                            if _reminder_incomplete(buffer):
+                                continue      # wait for </system-reminder> to land
                             if len(buffer) >= _STREAM_HOLDBACK:
-                                flushed, yielded = True, True
-                                yield buffer
+                                cleaned = _scrub_reminders(buffer)
+                                flushed = True
                                 buffer = ""
+                                if cleaned:
+                                    yielded = True
+                                    yield cleaned
             elif obj.get("type") == "result":
                 result_text = (obj.get("result") or "").strip()
     finally:

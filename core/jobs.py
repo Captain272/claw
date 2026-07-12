@@ -10,6 +10,12 @@ agent runs in a daemon thread and announces completion three ways:
 
 In-process registry only (no persistence across restarts yet), capped at
 _MAX_JOBS — oldest finished jobs are evicted first, running ones never are.
+
+This is THE job system. SAVED agents (core/agents.py — named, re-runnable,
+schedulable) do NOT have their own executor: agents.run() calls submit() here
+with `agent=<name>` plus an `on_done` callback, and gets the same notification +
+speech + vault-note fan-out for free. If you are about to write a second
+background runner, don't — extend this one.
 """
 import collections
 import json
@@ -19,20 +25,34 @@ import threading
 import time
 import uuid
 
-from . import config, memory, openclaw, tts
+from . import config, context, memory, openclaw, tts
 
 _MAX_JOBS = 50
 _LOCK = threading.Lock()
 _JOBS = collections.OrderedDict()  # job_id -> job dict (insertion order = age)
 
 
-def submit(query):
-    """Start an OpenClaw agent turn in the background. Returns the job_id."""
+def submit(query, agent=None, label=None, on_done=None):
+    """
+    Start an OpenClaw agent turn in the background. Returns the job_id.
+
+    `agent`   -> the SAVED agent's name when this run came from core/agents.py
+                 (None for a one-shot "claw agent, …" turn). It's what lets /jobs
+                 and the status lane say WHICH agent, not just "an agent".
+    `label`   -> what to call this job out loud. Defaults to the query text, which
+                 is right for a one-shot but wrong for a saved agent — nobody wants
+                 their 800-character prompt read back at them.
+    `on_done` -> called with the finished job dict after the announce fan-out.
+                 Wrapped: a callback bug must not kill the worker thread.
+    """
     job = {
         "id": uuid.uuid4().hex[:8],
         "query": query,
-        "status": "running",          # running | done | failed
+        "agent": agent,                   # saved-agent name, or None for a one-shot
+        "label": label or _short(query),
+        "status": "running",              # running | done | failed
         "result": None,
+        "note_path": None,
         "started": time.time(),
         "finished": None,
     }
@@ -43,7 +63,7 @@ def submit(query):
             if stale is None:
                 break  # everything is running — don't evict live jobs
             del _JOBS[stale]
-    threading.Thread(target=_run, args=(job,), daemon=True).start()
+    threading.Thread(target=_run, args=(job, on_done), daemon=True).start()
     return job["id"]
 
 
@@ -61,22 +81,38 @@ def list_jobs():
 
 
 def status_summary():
-    """A short spoken-friendly summary of the registry ("what are my agents doing?")."""
+    """
+    A short spoken-friendly summary of the registry ("what are my agents doing?").
+
+    Answers BOTH halves: the one-shot jobs in this registry, and the SAVED agents
+    in core/agents.py (what's running, what's scheduled next, what a sleeping Mac
+    made them miss). The saved half is appended HERE rather than in core/router.py
+    on purpose — the `status` lane calls this one function, so saved agents show up
+    in "what are my agents doing?" with no router change at all.
+    """
     js = list_jobs()
+    saved = ""
+    try:                                   # lazy import: core.agents imports us
+        from . import agents
+        saved = agents.status_summary()
+    except Exception as e:                 # a registry bug must not eat the answer
+        print(f"[claw] jobs: saved-agent summary failed ({e})", flush=True)
+
     if not js:
-        return "No agents have run yet."
+        return saved or "No agents have run yet."
     running = [j for j in js if j["status"] == "running"]
     done = [j for j in js if j["status"] == "done"]
     failed = [j for j in js if j["status"] == "failed"]
     parts = []
     if running:
-        names = "; ".join(_short(j["query"]) for j in running[:3])
+        names = "; ".join(j["label"] for j in running[:3])
         parts.append(f"{len(running)} running: {names}")
     if done:
-        parts.append(f"{len(done)} finished — latest: {_short(done[0]['query'])}")
+        parts.append(f"{len(done)} finished — latest: {done[0]['label']}")
     if failed:
         parts.append(f"{len(failed)} failed")
-    return "Agents: " + ". ".join(parts) + "."
+    line = "Agents: " + ". ".join(parts) + "."
+    return f"{line} {saved}".strip() if saved else line
 
 
 # ---- internals ----
@@ -86,23 +122,39 @@ def _short(text, cap=60):
     return text if len(text) <= cap else text[:cap - 1] + "…"
 
 
-def _one_line(text, cap=160):
-    """First 'SUMMARY:' line if present, else the first sentence."""
+def one_line(text, cap=160):
+    """
+    First 'SUMMARY:' line if present, else the first sentence.
+
+    Public because core/agents.py records the same one-liner in a saved agent's
+    run history — what you HEAR when a run finishes and what the history SHOWS
+    must be the same sentence.
+    """
     m = re.search(r"SUMMARY:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)
     s = m.group(1) if m else re.split(r"(?<=[.!?])\s+", (text or "").strip(), 1)[0]
     return _short(s, cap)
 
 
-def _run(job):
+_one_line = one_line          # back-compat for the old private name
+
+
+def _run(job, on_done=None):
     try:
+        # active skills ride into the agent turn too (context.agent_message) —
+        # a skill the user switched on must apply to the slow lane as well
         result = openclaw.agent_turn(
-            job["query"], timeout=config.get("agent_timeout", 180)
+            context.agent_message(job["query"]), timeout=config.get("agent_timeout", 180)
         )
         job["status"], job["result"] = "done", result
     except Exception as e:
         job["status"], job["result"] = "failed", f"{type(e).__name__}: {e}"
     job["finished"] = time.time()
     _announce(job)
+    if on_done:
+        try:
+            on_done(dict(job))
+        except Exception as e:   # a saved agent's bookkeeping must not kill the run
+            print(f"[claw] jobs: on_done callback failed ({e})", flush=True)
 
 
 def _notify(title, message):
@@ -117,8 +169,8 @@ def _notify(title, message):
 def _announce(job):
     """Completion fan-out: notification + spoken summary + vault note. Never raises."""
     ok = job["status"] == "done"
-    label = _short(job["query"])
-    summary = _one_line(job["result"]) if ok else _short(job["result"] or "unknown error", 120)
+    label = job.get("label") or _short(job["query"])
+    summary = one_line(job["result"]) if ok else _short(job["result"] or "unknown error", 120)
 
     _notify("Claw agent " + ("done" if ok else "failed"), f"{label} — {summary}")
     try:
@@ -129,7 +181,9 @@ def _announce(job):
     except Exception:
         pass
     try:
-        memory.save_note(
+        # the note path rides back on the job dict so a SAVED agent's run history
+        # can link to what the run actually produced (core/agents.py records it)
+        path = memory.save_note(
             title=f"Agent — {label}",
             body=(
                 f"**Query:** {job['query']}\n\n"
@@ -139,5 +193,6 @@ def _announce(job):
             tags=["agent"],
             source="claw-agent",
         )
+        job["note_path"] = str(path)
     except Exception:
         pass

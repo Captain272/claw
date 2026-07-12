@@ -7,10 +7,28 @@ notes_subdir: claw                          # Claw writes its notes under <vault
 daily_subdir: claw/daily                    # daily log notes
 
 # --- Personal context seeds (always loaded so Claw never feels generic) ---
+# NOTE: the Claw PERSONA is no longer seeded from ~/.openclaw/workspace/IDENTITY.md.
+# That file is OpenClaw's, not Claw's — it calls Claw "the lobster in the shell" and
+# carries a 🦞 emoji, which leaked straight into replies. The persona now lives in a
+# Claw-owned skill (~/.claw/skills/claw-persona.md, always_on) — see skills_dir below.
+# Only the USER profile is seeded here.
 context_files:
   - ~/.openclaw/workspace/USER.md           # who Abhijeeth is (full profile)
-  - ~/.openclaw/workspace/IDENTITY.md       # the Claw persona
 context_max_chars: 6000                      # cap injected context size
+
+# --- Skills Library (core/skills.py) ---
+# `.md` skill packs in ~/.claw/skills/: YAML front-matter (name, author, category,
+# triggers, description, bullets) + a markdown body that IS the instruction. The body
+# of every ACTIVE skill is injected into the system prompt (core/context.py) and into
+# background agent jobs (core/jobs.py) — toggling one in the Settings gallery changes
+# real replies. First-party skills (incl. the always-on Claw persona) are seeded from
+# core/skills_seed/ on first run; an existing file is never overwritten.
+skills_dir: ~/.claw/skills
+skills_max_chars: 6000                    # hard cap on the whole injected block
+                                             # skills must not crowd out profile/notes
+skill_max_chars: 3000                     # per-skill cap (always_on skills are never trimmed)
+skills_auto_trigger: true                    # an INACTIVE skill whose `triggers` match
+                                             # the query is armed for that turn only
 
 # --- Brain routing ---
 # Three lanes, fastest-capable-first:
@@ -45,6 +63,29 @@ brave_results: 6
 
 gateway_port: 18789
 agent_timeout: 180                           # cap for the rare agent-turn fallback
+
+# --- Saved agents (core/agents.py) ---
+# A SAVED agent is a named, re-runnable, schedulable background job: one markdown
+# file per agent in `agents_dir` (front-matter = name/description/schedule/enabled,
+# body = the prompt it runs). It executes through the SAME core/jobs.py machinery
+# as a one-shot "claw agent, …" turn — there is no second job system.
+agents_dir: ~/.claw/agents
+agents_enabled: true         # master switch. false -> the scheduler never starts;
+                             #   saved agents still list and still Run-now.
+agent_tick_seconds: 30       # how often the scheduler looks for due agents. Firing
+                             #   accuracy is therefore +/- one tick.
+agent_history_max: 20        # runs kept per agent (started/finished/ok/summary/note)
+
+# HONESTY ABOUT THE SCHEDULER: this is a laptop app, not a cron server. Nothing
+# fires while Claw is quit or the Mac is asleep — macOS will not wake us. What
+# happens to a run whose time passed while we were down:
+#   agent_catchup: true  -> it runs LATE, and the run is recorded with `late_by` +
+#                           trigger "catchup" so the Agents page can say "ran late".
+#   agent_catchup: false -> the run is recorded as `status: missed` and skipped.
+# Either way the miss is VISIBLE. A run more than `agent_missed_grace_seconds`
+# past its slot counts as missed rather than merely delayed.
+agent_catchup: true
+agent_missed_grace_seconds: 900
 
 # --- Screen awareness (OS-grounded — core/screen.py) ---
 # Claw reads macOS directly instead of guessing from pixels: NSWorkspace gives the
@@ -128,6 +169,33 @@ think_model: opus                        # heavier tier for reasoning (CLI --mod
 think_timeout: 120                       # seconds — think lane hard cap
 think_tools: "Read,WebSearch"            # claude CLI --allowedTools
 think_ack: "Let me think about that."    # spoken immediately when think lane fires
+
+# Fast-lane SELF-ESCALATION (Gap 6): the fast lane is one `claude -p` shot with no
+# tools — when a question really needs a lookup, a file read or several steps, it
+# used to answer thin and confident. It can now promote itself to the think lane.
+# The decision is free: the fast prompt asks the model to reply with the sentinel
+# (and nothing else) instead of guessing, so the signal rides in the reply — no
+# extra call, no added latency on a normal question. `escalate_triggers` is a
+# narrow local pre-check that skips even that wasted shot for the obvious cases.
+# On escalation Claw speaks `escalate_ack` immediately, once, so you're not left
+# in silence; a think failure or quota outage fails soft back to a fast answer.
+escalate: true
+escalate_ack: "Let me actually look into that."
+escalate_sentinel: "NEED_TOOLS"
+escalate_triggers:                       # keep TIGHT — a false positive costs 10-30s
+  - read the file
+  - look at the file
+  - what's in the file
+  - whats in the file
+  - check the file
+  - in my repo
+  - in my codebase
+  - in this repo
+  - check the logs
+# Feed the live OS screen block (app / window / URL / real AX controls) to the FAST
+# lane too, not just screen+guide+point — replies were starved of context. Cached,
+# so a warm call costs ~0. Set false to keep the fast lane screen-blind.
+fast_screen_context: true
 
 # Routing tie-breaker: when NO keyword trigger matches and the query is >6 words,
 # ask a local llama-server (voice-app bundles one) for a one-token lane pick.
@@ -231,7 +299,9 @@ supermemory_search_path: "/v3/search"        # POST {q, limit, containerTag}
 openclaw_workspace: ~/.openclaw/workspace
 openclaw_sync_files:                            # files mirrored into <vault>/claw/_openclaw/
   - USER.md
-  - IDENTITY.md
+  # IDENTITY.md is deliberately NOT mirrored: it is OpenClaw's persona (lobster,
+  # emoji) and mirroring it put that text into the vault, where memory recall could
+  # feed it straight back into a reply. Claw's persona is a skill now.
   - SOUL.md
   - MEMORY.md
 openclaw_sync_memory_dir: memory               # also mirror memory/*.md daily notes
@@ -261,6 +331,22 @@ tts:
                                               # name it here to make the fallback
                                               # bearable.
   rate: 190                                   # words/min (`say` only)
+
+# --- Integrations (contextual pitch cards — core/integrations.py) ---
+# Claw PITCHES an integration in context ("Connect Gmail to Claw" — Yes / Not now /
+# No) the first time a mail-ish (calendar-ish, …) request is heard, not on a timer
+# and never from a settings screen. It never fakes a connection: "Yes" registers the
+# integration's MCP server with the OpenClaw brain (`openclaw mcp set` -> the agent
+# lane really gains the toolset) once its prerequisites exist, and otherwise says
+# exactly what's still missing. State: ~/.claw/integrations.json.
+integrations_enabled: true
+integration_snooze_days: 14                   # "Not now" — stay quiet for N days
+integration_ask_cooldown_days: 7              # gap before re-offering an ignored card
+# Per-key overrides for the built-ins (gmail, google_calendar, notion, linear):
+#   integrations:
+#     linear: {enabled: false}                # never pitch it
+#     gmail: {mcp: {server: gmail, spec: {command: npx, args: [-y, your-gmail-mcp]}}}
+integrations: {}
 
 # --- Wake word (always-on companion gate: ./scripts/wake.sh) ---
 # In wake mode every utterance is transcribed LOCALLY, and only ones that start

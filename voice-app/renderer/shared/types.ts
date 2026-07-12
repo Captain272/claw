@@ -86,7 +86,7 @@ export interface ElectronAPI {
     ready: () => void
     dragStart: () => void
     dismiss: () => void
-    onShow: (callback: (payload: { kind: 'screen' | 'accessibility'; label: string }) => void) => void
+    onShow: (callback: (payload: PermissionHelperPayload) => void) => void
   }
   // On-demand Claw Core liveness probe (onboarding brain check)
   clawHealthCheck: () => Promise<boolean>
@@ -157,6 +157,21 @@ export interface ElectronAPI {
     setState: (state: BuddyState, text?: string) => void
     toggle: () => void
   }
+  // Notch island — ambient status pinned under the notch
+  notch: {
+    onState: (callback: (payload: NotchStatePayload) => void) => void
+    setState: (state: NotchState, text?: string) => void
+    ready: () => void
+    /** Island rect inside the window — main hit-tests the cursor against it. */
+    setRect: (rect: { x: number; y: number; w: number; h: number }) => void
+    onHover: (callback: (hovering: boolean) => void) => void
+    click: () => void
+  }
+  // Presence surface (notch island / menu-bar pill / buddy-only) + puppy toggle
+  setPresenceMode: (mode: PresenceMode) => void
+  getPresenceMode: () => Promise<string>
+  setBuddyEnabled: (enabled: boolean) => void
+  getBuddyEnabled: () => Promise<boolean>
   // Tutor overlay — boxes (real AX frames) / rings (vision points) on screen
   overlay: {
     highlight: (opts: OverlayHighlightPayload) => void
@@ -181,6 +196,17 @@ export interface PermissionsStatus {
 }
 
 export type PermissionKind = 'mic' | 'screen' | 'accessibility'
+
+// The floating "drag me into the list" card. `appName` is what macOS will PRINT
+// in the privacy list — "Claw" once packaged, but "Electron" in a dev checkout,
+// because the bundle genuinely is Electron.app. Claw still speaks as Claw; only
+// the draggable row wears the system's name, so it matches the row being hunted.
+export interface PermissionHelperPayload {
+  kind: 'screen' | 'accessibility'
+  appName: string
+  isDev: boolean
+  iconDataUrl: string
+}
 
 // ─── Tutor overlay (screen highlights) ───
 
@@ -238,6 +264,26 @@ export interface BuddyStatePayload {
   state: BuddyState
   text?: string
 }
+
+// ─── Notch island (ambient status) ───
+
+/** Same vocabulary as the buddy — the island rides the same state relay. */
+export type NotchState = BuddyState
+
+export interface NotchStatePayload {
+  state: NotchState
+  text?: string
+}
+
+/**
+ * Which ambient status surface is live (settings.json `presenceMode`):
+ *   'notch'      — the notch island (default)
+ *   'menubar'    — the menu-bar text pill (tray.ts)
+ *   'buddy-only' — neither; only the puppy carries state
+ * Orthogonal to the buddy's own on/off preference — the puppy is character, the
+ * island is ambient status, and they coexist.
+ */
+export type PresenceMode = 'notch' | 'menubar' | 'buddy-only'
 
 export interface Session {
   id: string

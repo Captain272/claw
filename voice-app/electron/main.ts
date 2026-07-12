@@ -21,7 +21,7 @@ import { initDB, saveSession, getSessions, getSession, updateSessionResult, clos
 import { getUsageSummary, resetUsage } from './usageTracker'
 import { getAudioFilePath, loadAudioFile } from './audio'
 import { pipelineTranscribe, getCachedConfig } from './api'
-import { createTray, setTrayClawHealth } from './tray'
+import { createTray, setTrayClawHealth, getTray } from './tray'
 import { features } from './featureFlags'
 import { clawHealthy, captureScreen } from './clawCore'
 import { registerPermissionsIPC } from './permissions'
@@ -30,8 +30,9 @@ import { initErrorLogger, broadcastError } from './errorLogger'
 import { setApiKey, clearApiKey, hasApiKey, getMaskedKey } from './keyStore'
 import { validateApiKey } from './groq'
 import { setupAutoUpdater, quitAndInstall } from './autoUpdater'
-import { initBuddy, stopBuddy } from './buddy'
+import { initBuddy, stopBuddy, isBuddyEnabled, setBuddyEnabled } from './buddy'
 import { initOverlay, destroyOverlay } from './overlay'
+import { initNotch, stopNotch, getPresenceMode, onPresenceModeChanged } from './notch'
 import {
   createMainWindow,
   createWidgetWindow,
@@ -144,6 +145,7 @@ async function pollClawHealth(): Promise<void> {
   lastClawHealthy = healthy
   // Menu-bar status pill: offline overrides the buddy-state text.
   setTrayClawHealth(healthy)
+  syncTrayPill()
   try {
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send('claw:health', healthy)
@@ -162,6 +164,21 @@ function stopClawHealthPolling(): void {
     clearInterval(clawHealthInterval)
     clawHealthInterval = null
   }
+}
+
+// ─── Presence surface ───
+// Exactly ONE ambient status surface is live at a time (settings.json
+// `presenceMode`): the notch island (default), the menu-bar text pill, or neither
+// ("buddy-only" — the puppy carries state on its own). tray.ts owns the text pill
+// and writes it from the 'buddy:set-state' relay + the health poll; outside
+// 'menubar' mode we blank it right after, so the two surfaces never double up.
+// The buddy is a SEPARATE preference — the island is ambient status, the puppy is
+// character, and they coexist.
+function syncTrayPill(): void {
+  if (getPresenceMode() === 'menubar') return
+  try {
+    getTray()?.setTitle('')
+  } catch { /* setTitle is macOS-only */ }
 }
 
 // ─── Retry session from saved audio ───
@@ -369,6 +386,21 @@ function setupSessionPersistence(): void {
 }
 
 function setupIPC(): void {
+  // Presence surface (see syncTrayPill above). This listener is registered AFTER
+  // createTray(), and ipcMain fans out in registration order, so we get the last
+  // word on the menu-bar title whenever the tray has just written one.
+  ipcMain.on('buddy:set-state', () => syncTrayPill())
+  onPresenceModeChanged((mode) => {
+    // Switching back to 'menubar' must repaint the title the tray blanked; the
+    // health setter re-renders it from the tray's own pill state.
+    if (mode === 'menubar') setTrayClawHealth(lastClawHealthy !== false)
+    else syncTrayPill()
+  })
+
+  // Buddy on/off from Settings (the tray checkbox already had this).
+  ipcMain.on('settings:buddy-enabled', (_event, enabled: boolean) => setBuddyEnabled(!!enabled))
+  ipcMain.handle('settings:get-buddy-enabled', () => isBuddyEnabled())
+
   ipcMain.on('widget:cancel', () => {
     console.log('[main] Session cancelled')
     sessionManager.cancelSession()
@@ -846,6 +878,10 @@ app.whenReady().then(() => {
   // and shows the window per the saved preference. Must run before createTray()
   // so the tray's "Show buddy" checkbox reads the right state.
   initBuddy()
+  // Notch island: ambient status at the notch. Registers 'notch:*' IPC, rides the
+  // same 'buddy:set-state' relay, and shows the window when presenceMode='notch'
+  // (the default). Independent of the buddy — puppy and island coexist.
+  initNotch()
   // Tutor overlay: registers 'overlay:highlight'/'overlay:clear' IPC; the
   // window itself is created lazily on the first highlight.
   initOverlay()
@@ -937,6 +973,7 @@ app.on('before-quit', () => {
   localLLMManager.stopServer()
   stopClawHealthPolling()
   stopBuddy()
+  stopNotch()
   destroyOverlay()
   // Unregister any remaining global shortcuts
   globalShortcut.unregisterAll()

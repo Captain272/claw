@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
-import type { UsageSummary } from '../shared/types'
+import type { UsageSummary, PresenceMode } from '../shared/types'
 
 interface AudioDevice {
   deviceId: string
   label: string
 }
+
+const BRAIN = 'http://127.0.0.1:8848'
+// Shared with Companion.tsx — the mic it opens getUserMedia on.
+export const MIC_DEVICE_KEY = 'claw_input_device'
 
 interface SettingsProps {
   onDictationKeyChange?: (key: 'fn' | 'right-option') => void
@@ -13,6 +17,8 @@ interface SettingsProps {
 export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([])
   const [selectedDevice, setSelectedDevice] = useState<string>('')
+  const [speakers, setSpeakers] = useState<{ index: number; name: string; default: boolean }[]>([])
+  const [selectedSpeaker, setSelectedSpeaker] = useState<string>('')
   const [outputMode, setOutputMode] = useState<'paste' | 'clipboard'>('paste')
   const [launchAtLogin, setLaunchAtLogin] = useState(true)
   const [vaultPath, setVaultPath] = useState('')
@@ -20,6 +26,11 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
   const [autoPunctuation, setAutoPunctuation] = useState(true)
   const [inputLanguage, setInputLanguage] = useState<'en' | 'hinglish'>('en')
   const [widgetPosition, setWidgetPosition] = useState<'center' | 'right'>('center')
+  // Ambient status surface (notch island / menu-bar pill / neither) + the puppy.
+  // They're separate settings on purpose: the island is status, the buddy is
+  // character — the default is both.
+  const [presenceMode, setPresenceMode] = useState<PresenceMode>('notch')
+  const [buddyEnabled, setBuddyEnabled] = useState(true)
   const [dictationKey, setDictationKey] = useState<'fn' | 'right-option'>('fn')
   const [activationMode, setActivationMode] = useState<'tap-toggle' | 'push-to-talk' | 'double-tap-push'>('tap-toggle')
 
@@ -79,6 +90,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
 
   useEffect(() => {
     loadAudioDevices()
+    loadSpeakers()
     // Load persisted settings
     window.electronAPI.getWidgetPosition().then((v: string) => {
       if (v === 'center' || v === 'right') setWidgetPosition(v)
@@ -86,6 +98,10 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
     window.electronAPI.getSoundFeedback().then((v: boolean) => {
       setSoundFeedback(v)
     })
+    window.electronAPI.getPresenceMode().then((v: string) => {
+      if (v === 'notch' || v === 'menubar' || v === 'buddy-only') setPresenceMode(v)
+    }).catch(() => {})
+    window.electronAPI.getBuddyEnabled().then(setBuddyEnabled).catch(() => {})
     window.electronAPI.getInputLanguage().then((v: string) => {
       if (v === 'en' || v === 'hinglish') setInputLanguage(v)
     })
@@ -164,11 +180,49 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
         .filter((d) => d.kind === 'audioinput')
         .map((d) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${d.deviceId.slice(0, 8)}` }))
       setAudioDevices(audioInputs)
-      if (audioInputs.length > 0 && !selectedDevice) {
-        setSelectedDevice(audioInputs[0].deviceId)
-      }
+      // Restore the saved mic. This picker used to be pure component state —
+      // never persisted, never read by the Companion — so choosing a mic did
+      // nothing and forgot itself on remount. MIC_DEVICE_KEY is the contract the
+      // Companion reads before getUserMedia.
+      const saved = localStorage.getItem(MIC_DEVICE_KEY) || ''
+      if (saved && audioInputs.some((d) => d.deviceId === saved)) setSelectedDevice(saved)
+      else if (audioInputs.length > 0 && !selectedDevice) setSelectedDevice(audioInputs[0].deviceId)
     } catch (err) {
       console.error('Failed to enumerate audio devices:', err)
+    }
+  }
+
+  function handleMicChange(deviceId: string) {
+    setSelectedDevice(deviceId)
+    localStorage.setItem(MIC_DEVICE_KEY, deviceId)   // Companion reads this on its next turn
+  }
+
+  // ── Speakers ──
+  // The OUTPUT device belongs to the core, not the browser: Claw's voice is
+  // synthesised and played in Python (sounddevice), so the renderer can't route
+  // it. We list and set it over the core's HTTP API instead.
+  async function loadSpeakers() {
+    try {
+      const res = await fetch(`${BRAIN}/audio/devices`, { signal: AbortSignal.timeout(4000) })
+      const data = await res.json()
+      setSpeakers(data.outputs || [])
+      setSelectedSpeaker(data.selected || '')
+    } catch {
+      setSpeakers([])   // core offline — the row just shows "system default"
+    }
+  }
+
+  async function handleSpeakerChange(name: string) {
+    setSelectedSpeaker(name)
+    try {
+      await fetch(`${BRAIN}/audio/output`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ device: name || null }),
+        signal: AbortSignal.timeout(4000),
+      })
+    } catch (err) {
+      console.error('Failed to set output device:', err)
     }
   }
 
@@ -176,6 +230,17 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
     const pos = value as 'center' | 'right'
     setWidgetPosition(pos)
     window.electronAPI.setWidgetPosition(pos)
+  }
+
+  function handlePresenceModeChange(value: string) {
+    const mode = value as PresenceMode
+    setPresenceMode(mode)
+    window.electronAPI.setPresenceMode(mode)
+  }
+
+  function handleBuddyEnabledChange(value: boolean) {
+    setBuddyEnabled(value)
+    window.electronAPI.setBuddyEnabled(value)
   }
 
   function handleSoundFeedbackChange(value: boolean) {
@@ -496,16 +561,39 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
       {/* ═══ Audio ═══ */}
       <SectionHeader icon={<MicIcon />} title="Audio" />
       <div className="bg-surface-2 border border-border rounded-2xl overflow-hidden mb-3 shadow-sm">
-        <SettingRow label="Microphone" description="Select your input device">
+        <SettingRow label="Microphone" description="What Claw listens through">
           <div className="relative inline-flex items-center">
             <select
               value={selectedDevice}
-              onChange={(e) => setSelectedDevice(e.target.value)}
+              onChange={(e) => handleMicChange(e.target.value)}
               className="appearance-none bg-cream-mid border border-border-md rounded-full px-3.5 py-2 pr-8 text-[12px] font-medium text-ink outline-none cursor-pointer shadow-sm min-w-[180px]"
             >
               {audioDevices.map((device) => (
                 <option key={device.deviceId} value={device.deviceId}>
                   {device.label}
+                </option>
+              ))}
+            </select>
+            <span className="absolute right-3 text-[13px] text-ink-35 pointer-events-none">⌄</span>
+          </div>
+        </SettingRow>
+        <SettingRow
+          label="Speakers"
+          description="What Claw talks through. Takes effect on the next thing it says."
+        >
+          <div className="relative inline-flex items-center">
+            <select
+              value={selectedSpeaker}
+              onChange={(e) => handleSpeakerChange(e.target.value)}
+              className="appearance-none bg-cream-mid border border-border-md rounded-full px-3.5 py-2 pr-8 text-[12px] font-medium text-ink outline-none cursor-pointer shadow-sm min-w-[180px]"
+            >
+              {/* Default is not just a convenience — it's the option that FOLLOWS
+                  macOS, so plugging in headphones mid-session moves Claw's voice
+                  with them. Pinning a device deliberately opts out of that. */}
+              <option value="">Follow system default</option>
+              {speakers.map((s) => (
+                <option key={s.index} value={s.name}>
+                  {s.name}{s.default ? ' (system default)' : ''}
                 </option>
               ))}
             </select>
@@ -588,6 +676,34 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
       {/* ═══ Appearance ═══ */}
       <SectionHeader icon={<AppearanceIcon />} title="Appearance" />
       <div className="bg-surface-2 border border-border rounded-2xl overflow-hidden mb-3 shadow-sm">
+        <SettingRow
+          label="Status surface"
+          description={
+            presenceMode === 'notch'
+              ? 'An island at the notch shows what Claw is doing'
+              : presenceMode === 'menubar'
+                ? 'A text pill next to the menu-bar icon shows what Claw is doing'
+                : 'No ambient status — only the buddy shows what Claw is doing'
+          }
+        >
+          <SegmentedControl
+            options={[
+              { value: 'notch', label: 'Notch' },
+              { value: 'menubar', label: 'Menu bar' },
+              { value: 'buddy-only', label: 'Buddy only' },
+            ]}
+            value={presenceMode}
+            onChange={handlePresenceModeChange}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Show buddy"
+          description={buddyEnabled
+            ? 'The puppy trails your cursor and reacts to what Claw is doing'
+            : 'The puppy is hidden'}
+        >
+          <Toggle checked={buddyEnabled} onChange={handleBuddyEnabledChange} />
+        </SettingRow>
         <SettingRow label="Widget position" description="Where the pill appears on screen">
           <SegmentedControl
             options={[

@@ -466,8 +466,15 @@ def prompt_block(max_elements=None, elements=None):
             block += ("\n\nInteractive elements in the focused window "
                       "(from the Accessibility API — these are the REAL controls):\n"
                       + listed)
-        block += ("\n\nTrust the block above over what you think you see in the "
-                  "screenshot; use it to name the app/site and the exact controls.")
+        block += (
+            "\n\nThis is what you can SEE. Prefer it over the screenshot when they "
+            "disagree, and use it to name the app, the site and the exact controls."
+            "\n\nNEVER mention this text, a 'context block', a 'system prompt', "
+            "a 'screenshot' or any other machinery — he can't see any of it and it "
+            "makes you sound like a form letter. Just look and tell him. If you "
+            "genuinely can't see enough (say, the app exposes nothing and there's no "
+            "picture), name what you CAN see and ask for what you'd need in plain "
+            "words — not in the vocabulary of your own plumbing.")
         return block
     except Exception:
         return ""
