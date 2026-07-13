@@ -60,7 +60,14 @@ def _write_test_config():
     raw = yaml.safe_load((REPO / "config.yaml").read_text()) or {}
     raw.update({
         "vault_path": str(VAULT),
-        "profile_path": str(VAULT / "USER.md"),
+        # TWO profiles, two homes — do not merge these keys.
+        #   user_profile_path -> TIER 0: the PROSE identity (markdown, always injected)
+        #   profile_path      -> TIER 2: the STRUCTURED store (yaml, typed into forms)
+        # The suite used to point `profile_path` at USER.md, so profile_store was
+        # handed a markdown file to parse as YAML and quietly read as empty — the
+        # tests would have passed while the thing under test was mis-wired.
+        "user_profile_path": str(VAULT / "USER.md"),
+        "profile_path": str(CLAW_DIR / "profile.yaml"),
         "skills_dir": str(CLAW_DIR / "skills"),
         "agents_dir": str(CLAW_DIR / "agents"),
         "mcp_config_path": str(CLAW_DIR / "mcp.json"),

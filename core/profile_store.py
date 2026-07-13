@@ -155,6 +155,25 @@ def _save(store):
 
 # ── the exact lookup ──────────────────────────────────────────────────────────
 
+def _present(value):
+    """
+    A key is KNOWN only if it holds a real value.
+
+    An empty (or whitespace-only) field is NOT a value — it is a blank the user
+    left for later, and it must read as absent everywhere. Without this, `has()`
+    said True for a blank LinkedIn and `missing()` reported nothing missing, so
+    autofill would have believed it knew the answer and typed an EMPTY STRING
+    into the form — a silent wrong-fill, which is the very failure this module
+    exists to prevent. Missing must never degrade into plausible, and a confident
+    blank is the quietest kind of plausible.
+    """
+    if value is None:
+        return False
+    if isinstance(value, str) and not value.strip():
+        return False
+    return True
+
+
 def get(key):
     """
     THE lookup. Returns the ONE value stored under `key`, or None.
@@ -166,7 +185,8 @@ def get(key):
     k = canon(key)
     if not k:
         return None
-    return load()["fields"].get(k)
+    value = load()["fields"].get(k)
+    return value if _present(value) else None
 
 
 def has(key):
@@ -174,14 +194,17 @@ def has(key):
 
 
 def keys():
-    """Every key present, sorted. Values are NOT included — safe to log."""
-    return sorted(load()["fields"].keys())
+    """Every KNOWN key, sorted. Blanks are omitted — they are placeholders, not
+    facts. Values are NOT included, so this is safe to log."""
+    return sorted(k for k, v in load()["fields"].items() if _present(v))
 
 
 def missing(wanted):
-    """The subset of `wanted` keys that the store does not have."""
+    """The subset of `wanted` that the store does not KNOW — absent keys AND
+    keys present but blank (see _present)."""
     have = load()["fields"]
-    return [k for k in (canon(w) for w in wanted) if k and k not in have]
+    return [k for k in (canon(w) for w in wanted)
+            if k and not _present(have.get(k))]
 
 
 def is_sensitive(key, store=None):
