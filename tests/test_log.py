@@ -105,7 +105,7 @@ def test_a_secret_is_redacted_by_shape_even_with_no_key_name(capture, secret):
 
 def test_an_authorization_header_is_redacted(capture):
     bearer = "Bearer " + "sk-ant-" + "abcdef1234567890"
-    log.get_logger("core.memory_backend").debug("headers: {'Authorization': '%s'}", bearer)
+    log.get_logger("core.memory_backend").debug("headers: {Authorization: %s}", bearer)
     assert "sk-ant" not in capture[0]
     assert "Bearer sk" not in capture[0]
 
