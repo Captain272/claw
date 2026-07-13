@@ -75,6 +75,53 @@ def test_keys_omits_blanks(store):
     assert "notice_period" not in ks
 
 
+# ── REGRESSION: a duplicated key silently won ────────────────────────────────
+# profile.yaml is hand-edited, and YAML keeps the LAST duplicate without a word.
+# Seeding the real profile, a blank `github: ""` lower in the file silently
+# overrode the real URL above it. On a form that means Claw confidently types
+# the wrong value. A duplicated key is AMBIGUOUS, and this module never guesses.
+
+def test_a_duplicated_key_is_detected(store):
+    text = (
+        "version: 1\n"
+        "fields:\n"
+        "  email: right@example.com\n"
+        "  phone: '+91 999'\n"
+        "  email: wrong@example.com\n"
+    )
+    assert store.duplicate_keys(text) == ["email"]
+
+
+def test_a_duplicated_key_is_refused_not_resolved(store, monkeypatch):
+    p = store.path()
+    p.write_text(
+        "version: 1\n"
+        "fields:\n"
+        "  email: right@example.com\n"
+        "  full_name: Ada Lovelace\n"
+        "  email: wrong@example.com\n"
+    )
+    # It must NOT return either value — we cannot know which the user meant.
+    assert store.get("email") is None
+    assert store.missing(["email"]) == ["email"]
+    # ...and the unambiguous key beside it still works.
+    assert store.get("full_name") == "Ada Lovelace"
+
+
+def test_comments_and_nested_values_are_not_mistaken_for_duplicates(store):
+    text = (
+        "version: 1\n"
+        "fields:\n"
+        "  # email: commented@example.com\n"
+        "  email: real@example.com\n"
+        "  summary: >-\n"
+        "    a line with a colon: not a key\n"
+        "updated:\n"
+        "  email: 2026-07-13\n"     # a different top-level block — not a dupe
+    )
+    assert store.duplicate_keys(text) == []
+
+
 # ── the security boundary ────────────────────────────────────────────────────
 
 def test_identity_documents_and_money_are_sensitive_by_default(store):

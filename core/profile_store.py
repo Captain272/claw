@@ -107,6 +107,41 @@ def _blank():
     return {"version": VERSION, "fields": {}, "sensitive": [], "updated": {}}
 
 
+def duplicate_keys(text):
+    """
+    Keys listed more than once under `fields:`.
+
+    YAML silently keeps the LAST duplicate. This file is hand-edited, and the
+    values in it get TYPED INTO FORMS — so a `email:` accidentally listed twice
+    means Claw confidently types the wrong address and never says a word. (That
+    is not hypothetical: seeding this profile, a blank `github: ""` further down
+    the file silently overrode the real URL above it.)
+
+    A duplicated key is AMBIGUOUS, and this module does not guess. load() drops
+    it, so Claw says "I don't have that" — loud and recoverable — instead of
+    typing whichever one YAML happened to keep.
+    """
+    # NB: this module defines a public `set(key, value)`, which shadows the
+    # builtin — hence plain dicts here rather than sets.
+    counts, in_fields = {}, False
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line[:1].isspace():                 # a top-level block starts
+            in_fields = stripped.startswith("fields:")
+            continue
+        if not in_fields or ":" not in stripped:
+            continue
+        # only direct children of `fields:` (two-space indent), not nested values
+        if len(line) - len(line.lstrip()) > 2:
+            continue
+        key = canon(stripped.split(":", 1)[0])
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+    return sorted(k for k, n in counts.items() if n > 1)
+
+
 def load():
     """The whole store. Never raises — a missing or corrupt file reads as empty."""
     if yaml is None:
@@ -115,18 +150,29 @@ def load():
     try:
         if not p.exists():
             return _blank()
-        data = yaml.safe_load(p.read_text()) or {}
+        text = p.read_text()
+        data = yaml.safe_load(text) or {}
         if not isinstance(data, dict):
             return _blank()
     except Exception:
         return _blank()
     out = _blank()
+    # An ambiguous key is not a fact. Drop it rather than let YAML's
+    # last-one-wins pick a value to type into a form (see duplicate_keys).
+    ambiguous = duplicate_keys(text)      # a list — `set` is shadowed in this module
+    if ambiguous:
+        print(f"[claw] profile: {', '.join(sorted(ambiguous))} listed more than once "
+              f"in {p} — ignoring (ambiguous). Fix the file: keep ONE line per key.",
+              flush=True)
     fields = data.get("fields") or {}
     if isinstance(fields, dict):
         for k, v in fields.items():
             if v is None:
                 continue
-            out["fields"][canon(k)] = str(v)
+            key = canon(k)
+            if key in ambiguous:
+                continue
+            out["fields"][key] = str(v)
     sens = data.get("sensitive") or []
     if isinstance(sens, list):
         out["sensitive"] = [canon(k) for k in sens if canon(k)]
