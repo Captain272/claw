@@ -1,15 +1,19 @@
 """
 Background agent jobs — the non-blocking agent lane.
 
-"claw agent research X" used to block the voice loop for 60-300s while the
-OpenClaw agent ran. Now the router submits here and answers immediately; the
-agent runs in a daemon thread and announces completion three ways:
+"claw agent research X" used to block the voice loop for 60-300s while the agent
+ran. Now the router submits here and answers immediately; the agent runs in a
+daemon thread and announces completion three ways:
   1. macOS notification (osascript)
   2. spoken one-line summary (tts)
   3. vault note tagged #agent (memory.save_note)
 
 In-process registry only (no persistence across restarts yet), capped at
 _MAX_JOBS — oldest finished jobs are evicted first, running ones never are.
+
+The turn itself runs through core/brain.py (the official Claude Agent SDK, driven
+by the `claude` CLI's subscription login — no API key). It used to run through
+core/openclaw.py, which needed a gateway daemon on :18789 and died with it.
 
 This is THE job system. SAVED agents (core/agents.py — named, re-runnable,
 schedulable) do NOT have their own executor: agents.run() calls submit() here
@@ -25,7 +29,7 @@ import threading
 import time
 import uuid
 
-from . import config, context, memory, openclaw, tts
+from . import brain, config, context, memory, tts
 
 _MAX_JOBS = 50
 _LOCK = threading.Lock()
@@ -34,7 +38,7 @@ _JOBS = collections.OrderedDict()  # job_id -> job dict (insertion order = age)
 
 def submit(query, agent=None, label=None, on_done=None):
     """
-    Start an OpenClaw agent turn in the background. Returns the job_id.
+    Start an agent turn in the background (core/brain.py). Returns the job_id.
 
     `agent`   -> the SAVED agent's name when this run came from core/agents.py
                  (None for a one-shot "claw agent, …" turn). It's what lets /jobs
@@ -53,6 +57,7 @@ def submit(query, agent=None, label=None, on_done=None):
         "status": "running",              # running | done | failed
         "result": None,
         "note_path": None,
+        "usage": None,                    # cost receipt from core/brain.py once done
         "started": time.time(),
         "finished": None,
     }
@@ -142,10 +147,23 @@ def _run(job, on_done=None):
     try:
         # active skills ride into the agent turn too (context.agent_message) —
         # a skill the user switched on must apply to the slow lane as well
-        result = openclaw.agent_turn(
-            context.agent_message(job["query"]), timeout=config.get("agent_timeout", 180)
+        out = brain.run(
+            context.agent_message(job["query"]),
+            lane="agent",
+            timeout=config.get("agent_timeout", 300),
         )
-        job["status"], job["result"] = "done", result
+        job["status"], job["result"] = "done", out["text"]
+        # the cost receipt rides back on the job: the agent lane is the expensive
+        # lane, and /jobs should be able to say what a run actually cost
+        job["usage"] = {
+            k: out.get(k) for k in
+            ("cost_usd", "seconds", "turns", "tools", "input_tokens",
+             "output_tokens", "cache_read_tokens", "cache_write_tokens")
+        }
+    except brain.BrainUnavailable as e:
+        # the lane is not wired up (no SDK / no CLI login) — that's a setup problem,
+        # and the user needs the actionable sentence, not a traceback
+        job["status"], job["result"] = "failed", str(e)
     except Exception as e:
         job["status"], job["result"] = "failed", f"{type(e).__name__}: {e}"
     job["finished"] = time.time()

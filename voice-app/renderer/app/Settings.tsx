@@ -723,7 +723,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
           <button
             onClick={() => {
               localStorage.removeItem('claw_onboarding_complete')
-              localStorage.removeItem('unmute_onboarding_complete') // legacy key
+              localStorage.removeItem('claw_onboarding_complete') // legacy key
               location.reload()
             }}
             className="px-4 py-2 rounded-full border border-border text-[12px] font-semibold text-ink-60 hover:bg-cream-mid hover:border-border-md transition-all duration-200"

@@ -1,28 +1,23 @@
 #!/usr/bin/env bash
-# Claw launcher: OpenClaw gateway -> Claw Core (background) -> supermemory (background).
+# Claw launcher: Claw Core (background) -> supermemory (background).
 # Idempotent — anything already listening is left alone. Fully keyless.
+#
+# The OpenClaw gateway (:18789) is GONE. The agent lane now runs in-process via the
+# official Claude Agent SDK (core/brain.py), which drives the local `claude` CLI on
+# the user's subscription — no daemon to start, no second config, and no way for a
+# wedged gateway to take the agent lane down with it.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
 
 # single source of truth: ports in config.yaml
-GATEWAY_PORT="$(awk '/^gateway_port:/ {print $2}' config.yaml)"
-GATEWAY_PORT="${GATEWAY_PORT:-18789}"
 CORE_PORT="$(awk '/^port:/ {print $2}' config.yaml)"
 CORE_PORT="${CORE_PORT:-8848}"
 MEMORY_PORT="${SUPERMEMORY_PORT:-8787}"
 
 listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
-# 1) OpenClaw gateway (the brain)
-if ! listening "${GATEWAY_PORT}"; then
-  echo "[claw] starting OpenClaw gateway on :${GATEWAY_PORT} (log: /tmp/claw-gateway.log) ..."
-  nohup openclaw gateway --force --port "${GATEWAY_PORT}" > /tmp/claw-gateway.log 2>&1 &
-  until listening "${GATEWAY_PORT}"; do sleep 1; done
-fi
-echo "[claw] gateway up on :${GATEWAY_PORT}."
-
-# 2) Claw Core (voice/brain/memory shell + /v1 claude-CLI bridge), background
+# 1) Claw Core (voice/brain/memory shell + /v1 claude-CLI bridge), background
 if curl -sf --max-time 3 "http://127.0.0.1:${CORE_PORT}/health" >/dev/null 2>&1; then
   echo "[claw] core already up on :${CORE_PORT}."
 else
@@ -40,7 +35,7 @@ else
   echo "[claw] core up."
 fi
 
-# 3) supermemory (semantic memory index; keyless via the core's /v1 bridge), background
+# 2) supermemory (semantic memory index; keyless via the core's /v1 bridge), background
 if listening "${MEMORY_PORT}"; then
   echo "[claw] supermemory already up on :${MEMORY_PORT}."
 else
@@ -61,6 +56,6 @@ fi
 
 echo
 echo "[claw] ready."
-echo "  gateway      http://127.0.0.1:${GATEWAY_PORT}   (log: /tmp/claw-gateway.log)"
 echo "  core         http://127.0.0.1:${CORE_PORT}    (log: /tmp/claw-core.log)"
 echo "  supermemory  http://127.0.0.1:${MEMORY_PORT}    (log: .supermemory/server.log)"
+echo "  agent lane   in-process (Claude Agent SDK — no daemon)"

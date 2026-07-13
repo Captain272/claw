@@ -55,6 +55,13 @@ def _quota_check(text):
         raise ClaudeQuotaError(text[:200], reset=m.group(1).strip() if m else None)
 
 
+# Public alias: core/brain.py runs the agent lane through the Claude Agent SDK, and
+# a dry subscription surfaces there too. It must degrade into the SAME spoken quota
+# sentence as every other lane rather than announcing a stack trace — so the one
+# definition of "is this an answer or a limit notice?" lives here and is shared.
+quota_check = _quota_check
+
+
 def _cli_cmd(prompt, extra=None):
     """
     Build a `claude -p` command with the model tier pinned from config

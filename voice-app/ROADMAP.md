@@ -1,7 +1,7 @@
-# unmute — Open-Source Roadmap
+# claw — Open-Source Roadmap
 
 This document is the single source of truth for turning the copied Bolo codebase into
-**unmute**: a lean, local, open-source voice dictation app for macOS. Everything below
+**claw**: a lean, local, open-source voice dictation app for macOS. Everything below
 was decided in the planning conversation. Work top-to-bottom; later phases assume earlier
 ones are done.
 
@@ -26,7 +26,7 @@ ones are done.
 
 ## Phase 0 — Repo setup  ✅ DONE
 
-- [x] Create new repo `unmute-dictation` as a sibling of `BoloAI`, fresh git history.
+- [x] Create new repo `claw-dictation` as a sibling of `BoloAI`, fresh git history.
 - [x] Exclude secrets/heavy artifacts (`.env`, `node_modules`, `dist`/`release`/`build`,
       Python venv, `.webm`).
 - [x] Baseline commit on `main`. `BoloAI` left untouched.
@@ -41,7 +41,7 @@ Goal: delete everything that exists only to hide keys / meter usage / authentica
 - [ ] Delete `cloudflare/` entirely (config, pipeline, quick-chat, supabase-proxy, shared).
 - [ ] Remove `@supabase/supabase-js` dependency and `renderer/shared/supabaseClient.ts`.
 - [ ] Remove auth flow: `renderer/app/Auth.tsx`, sign in/up, JWT (`auth:token` IPC),
-      Account-tab sign-out, OAuth, the `unmute://auth/callback` deep-link handling.
+      Account-tab sign-out, OAuth, the `claw://auth/callback` deep-link handling.
 - [ ] Remove quota/daily-caps logic, `featureFlags.ts`, dev-whitelist gating, telemetry.
 - [ ] Remove `deploy:*` scripts from `package.json`.
 - [ ] Port the **needed** config values out of `cloudflare/shared/config.ts` into a local
@@ -116,17 +116,17 @@ Goal: delete everything that exists only to hide keys / meter usage / authentica
 
 ---
 
-## Phase 6 — Rename Bolo → unmute (everywhere)
+## Phase 6 — Rename Bolo → claw (everywhere)
 
 Mechanical but thorough. "Bolo" appears in several forms.
 
-- [ ] Code identifiers / strings: `Bolo`, `Bolo AI`, `BOLO` wordmark → `unmute`.
-- [ ] `package.json` `name: "bolo"` → `unmute`.
-- [ ] SQLite file `bolo.db` → `unmute.db` (handle existing-file path).
-- [ ] CSS design tokens `--bolo-*` → `--unmute-*` (referenced widely; do carefully).
+- [ ] Code identifiers / strings: `Bolo`, `Bolo AI`, `BOLO` wordmark → `claw`.
+- [ ] `package.json` `name: "bolo"` → `claw`.
+- [ ] SQLite file `bolo.db` → `claw.db` (handle existing-file path).
+- [ ] CSS design tokens `--bolo-*` → `--claw-*` (referenced widely; do carefully).
 - [ ] IPC channel names, env var prefixes, log tags (`[audio]` etc. are fine, but `bolo`-named ones).
 - [ ] App/product name in `electron-builder.yml`, window titles, tray.
-- [ ] The `unmute://` URL scheme already exists — keep it.
+- [ ] The `claw://` URL scheme already exists — keep it.
 - [ ] Rename / rewrite docs: `BOLO.md` → `README`-style doc; update `DESIGN_SYSTEM.md`.
 
 ---
@@ -148,7 +148,7 @@ Non-negotiables first.
       document the native-binary build (Swift `globe-listener`, whisper) or commit a working
       `compile:native` path.
 - [ ] **Remove proprietary assets** — `PRD_Bolo.docx`, `TechSpec_Bolo.docx`, old logos;
-      replace with unmute branding.
+      replace with claw branding.
 - [ ] **Contribution hygiene** (lighter): `CONTRIBUTING.md`, `.gitignore` correctness,
       issue template. Optional at launch.
 - [ ] Create the GitHub remote and push (user-triggered) once scrubbed.

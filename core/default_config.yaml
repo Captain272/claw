@@ -4,18 +4,52 @@
 #
 # Defaults differ from a dev checkout: the vault lives in ~/Documents/ClawNotes
 # (auto-created on the first note), and the power-user extras (supermemory index,
-# OpenClaw agent gateway, personal context seeds) ship OFF — Claw works fully
-# keyless out of the box on the `claude` CLI subscription, with a vault keyword
-# scan for memory.
+# personal context seeds) ship OFF — Claw works fully keyless out of the box on the
+# `claude` CLI subscription, with a vault keyword scan for memory. The agent lane
+# needs nothing started: it runs in-process via the Claude Agent SDK.
 
 # --- Memory (Obsidian-compatible markdown vault) ---
 vault_path: ~/Documents/ClawNotes         # created automatically on first write
 notes_subdir: claw                        # Claw writes its notes under <vault>/claw/
 daily_subdir: claw/daily                  # daily log notes
 
-# --- Personal context seeds (optional; add files that describe you) ---
+# --- TIER 0: the always-on profile (core/profile.py) ---
+# Who you are, what you're working on, how you want to be talked to. It is SMALL
+# (~1-3KB) and STABLE, so Claw does not search for it — it is injected into EVERY
+# lane's system prompt, every turn, unconditionally. You don't run a vector query to
+# remember your own name.
+#
+# ONE FACT, ONE HOME. <vault>/USER.md is the ONLY home for these facts; if something
+# in it is also true in another file, delete it there. It's created on first run and
+# NEVER overwritten, it lives in the vault so you can actually read and correct it,
+# and retrieval excludes it so a profile fact can't also come back as a "note" and
+# disagree with itself.
+#
+# user_profile_path defaults to <vault_path>/USER.md — uncomment only to move it.
+# (`user_profile_*`, not `profile_*`: core/profile_store.py owns `profile_path`.)
+# user_profile_path: ~/Documents/ClawNotes/USER.md
+user_profile_max_chars: 3000              # trimmed by whole sections, never mid-line
+
+# --- Personal context EXTRAS (optional; additional files that describe you) ---
+# Not the profile — that's above. Anything listed here is appended after it.
 context_files: []
-context_max_chars: 6000                   # cap injected context size
+context_max_chars: 6000                   # cap on the EXTRAS above; never the profile
+
+# --- TIER 1: memory files Claw writes itself (core/memory.py) ---
+# After a turn, if you stated a durable fact, Claw files it in the vault WITHOUT being
+# asked. Two gates keep it conservative (a wrong memory is worse than none): a free
+# local first-person regex, then a model call that must agree the fact is durable.
+# Both run on a background thread, so auto-capture never adds latency to a reply.
+# It reads only what YOU said, never the model's answer — a hallucination must never
+# become a permanent "fact" about your life.
+#
+# Every fact note carries provenance (source + date) and a `fact_key` topic slug. A
+# newer fact with the same key SUPERSEDES the older one: the old note is marked
+# `status: superseded`, drops out of retrieval, and stays on disk so you can see and
+# undo it. A 2026 fact kills a 2024 fact instead of sitting next to it.
+memory_autocapture: true
+# Files never returned by retrieval (paths relative to the vault).
+memory_exclude: []
 
 # --- Skills Library (core/skills.py) ---
 # `.md` skill packs in ~/.claw/skills/ (YAML front-matter + a markdown body). The
@@ -35,8 +69,14 @@ skills_auto_trigger: true                 # an inactive skill whose `triggers` m
 # enable the hosted fast chain, then flip prefer_claude_cli to false.
 prefer_claude_cli: true
 claude_cli_fallback: true
-# CLI model tier for voice replies — sonnet balances speed/quality.
-cli_model: sonnet
+
+# --- MODEL TIERING (the cost dial) ---
+# One model per lane, cheapest-that-works. An AGENT turn is multi-turn (every tool
+# call is another round trip through the model), so the strong tier costs several
+# times more there than on a single reply — hence sonnet, not opus, for the agent.
+# Lane classification itself costs ZERO model calls (keyword matching, core/router.py).
+cli_model: sonnet        # fast lane — voice replies
+agent_model: sonnet      # agent lane — background jobs (core/brain.py). opus = ~5x.
 
 # Provider fallback chain — all OpenAI-compatible; tried in order. Empty on a
 # fresh install (fully keyless). Example entry:
@@ -48,10 +88,28 @@ brave_endpoint: "https://api.search.brave.com/res/v1/web/search"
 brave_key_env: BRAVE_API_KEY
 brave_results: 6
 
-# OpenClaw agent gateway (background agent jobs) — power-user extra, off unless
-# you run one. The agent lane degrades softly when the gateway is down.
-gateway_port: 18789
-agent_timeout: 180
+# --- Agent lane (core/brain.py — the official Claude Agent SDK) ---
+# The SDK is Claude Code packaged as a library: the real agent loop, built-in tools,
+# MCP servers, subagents. It drives the local `claude` CLI, so it runs on the
+# SUBSCRIPTION login — no ANTHROPIC_API_KEY, ever. Works out of the box; nothing to
+# start. (This replaced OpenClaw, which needed a gateway daemon on :18789.)
+agent_timeout: 300               # hard cap on one agent turn
+agent_max_turns: 30              # bound the loop; a runaway agent is a runaway bill
+agent_effort: medium             # low|medium|high|xhigh|max — how hard it thinks per step
+agent_permission_mode: bypassPermissions   # background job: nobody is there to click Allow
+
+# The REAL tool fence. `allowed_tools` in the SDK only AUTO-APPROVES; this is the
+# list that actually bounds what exists.
+agent_tools: [Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch]
+
+# agent_max_budget_usd: 0.50     # optional hard spend cap per turn (SDK aborts past it)
+
+# MCP servers handed to the agent in-process. ~/.claw/mcp.json is Claw's own registry
+# (core/integrations.py writes it when you accept a "Connect Gmail" card); anything
+# here is merged on top. This replaced `openclaw mcp set`.
+mcp_config_path: ~/.claw/mcp.json
+agent_mcp_servers: {}
+agent_subagents: {}              # named subagents, each with its own context window
 
 # Saved agents (core/agents.py) — named, re-runnable, schedulable background jobs.
 # One markdown file per agent in `agents_dir` (front-matter = name/description/
@@ -85,6 +143,46 @@ screen_ax_timeout: 1.5        # seconds — wall clock cap on the AX walk
 screen_url_timeout: 2.0       # seconds — osascript browser-URL probe
 screen_ax_match_min: 0.62     # 0-1 fuzzy-match floor to accept an AX element as the
                               # click target; below it, fall back to the vision model
+
+# --- Structured profile + form auto-fill (core/profile_store.py, core/autofill.py) ---
+# The facts Claw TYPES into forms live in a keyed store, not in prose memory: a
+# lookup returns ONE value or NOTHING. There is no fuzzy fallback anywhere in this
+# path, because "close enough" means the wrong phone number in a real job
+# application — a submission you can't take back. A key Claw doesn't have produces
+# an honest "I don't have your PAN" and an EMPTY field, never a plausible guess.
+profile_path: ~/.claw/profile.yaml     # the keyed store (chmod 0600 — holds IDs)
+profile_sensitive_extra: []            # extra substrings to treat as sensitive, on
+                                       # top of the built-ins (pan/passport/dob/bank/
+                                       # address/salary/…). Sensitive values NEVER
+                                       # enter a prompt: the model only ever sees the
+                                       # {{profile.key}} placeholder, and the code
+                                       # substitutes the real value at type time —
+                                       # so it can't leak into TTS, notes, or logs.
+
+autofill_labels_path: ~/.claw/form_labels.yaml    # learned label->key, per site, so
+                                                  # "Mobile No." is asked about ONCE
+autofill_session_path: ~/.claw/autofill_session.json  # what was filled last (keys +
+                                                  # coords only, never values) so a
+                                                  # user's correction can be learned
+autofill_model_mapping: true  # allow ONE batched model call to map unfamiliar labels
+                              # to keys. Sends label text + key NAMES — never a value.
+                              # A model-derived mapping can never select a SENSITIVE
+                              # key (the page supplies the labels; that's untrusted
+                              # input, so it may not decide where a PAN gets typed).
+autofill_map_min: 0.7         # 0-1 confidence floor to accept a model label->key
+                              # mapping. Below it Claw ASKS — it does not guess.
+autofill_map_timeout: 90      # seconds for that one mapping call. The keyless path is
+                              # the local `claude` CLI (~20-40s cold); too low a cap
+                              # times out, and EVERY label degrades to "unsure" — safe,
+                              # but the feature never learns anything.
+autofill_max_fields: 40       # cap on fields scanned per form
+autofill_ax_depth: 40         # AX depth for the form walk. A browser buries an input
+                              # 20+ groups deep, so the pointer lane's 12 finds nothing.
+autofill_ax_nodes: 4000       # max AX nodes visited while scanning a form
+autofill_ax_timeout: 4.0      # seconds — this runs on an explicit "fill this", not
+                              # on a voice Q&A, so it can afford more than the 1.5s
+autofill_field_delay: 0.15    # seconds to let a field settle after click / after type
+                              # (before the read-back verification re-reads it)
 
 # Vision: when you ask about what's on screen, Claw looks at a screenshot.
 vision_model: "google/gemini-2.5-flash"   # OpenRouter, vision-capable, fast
@@ -171,7 +269,26 @@ escalate_triggers:                       # keep TIGHT — a false positive costs
 # so a warm call costs ~0. Set false to keep the fast lane screen-blind.
 fast_screen_context: true
 
-# Routing tie-breaker via a local OpenAI-compatible server. Empty = off.
+# Routing tie-breaker via a LOCAL llama-server (zero cloud, ~25ms, free).
+# For a triggerless query >6 words core/router.py asks this server to pick a lane.
+#
+# OFF — and that is a MEASURED decision, not laziness. Two things were found:
+#
+# 1. It does NOT save a Claude call in the common case. With it off, a triggerless
+#    query routes to `fast`, which runs one call. With it on, it routes to some lane,
+#    which runs one call. Same count. What it CAN save is the DOUBLE call: when the
+#    fast lane guesses wrong it self-escalates (NEED_TOOLS) and re-runs the whole
+#    question on the THINK lane — and think is opus, the priciest tier we have.
+#
+# 2. Qwen2.5-0.5B-Instruct (Q4_K_M, tested 2026-07-13) is a DEGENERATE classifier for
+#    this prompt: it answered "think" to every single query — including "book me a
+#    table for two on friday" (agent) and "headlines from the fed meeting" (research).
+#    Turning that on would route every ambiguous query to OPUS and multiply the bill.
+#    It is strictly worse than leaving it off.
+#
+# To enable: run `scripts/classifier.sh` (starts llama-server on :8080), point this at
+# it, and VERIFY the lane spread on real queries before trusting it. A 3B+ instruct
+# model is the realistic floor. Until a model is proven on YOUR queries, keep this "".
 lane_classifier_url: ""
 
 # STT correction loop (off by default).
@@ -186,7 +303,7 @@ agent_status_triggers:
   - agent doing
   - status of my agent
 
-# Triggers that need the OpenClaw agent (local tools / automations / schedules):
+# Triggers that need the AGENT lane (local tools / automations / schedules):
 agent_triggers:
   - schedule
   - remind me to
@@ -283,7 +400,7 @@ tts:
 # Claw PITCHES an integration in context ("Connect Gmail to Claw" — Yes / Not now /
 # No) the first time a mail-ish (calendar-ish, …) request is heard, not on a timer
 # and never from a settings screen. It never fakes a connection: "Yes" registers the
-# integration's MCP server with the OpenClaw brain (`openclaw mcp set`) once its
+# integration's MCP server in ~/.claw/mcp.json (read by core/brain.py) once its
 # prerequisites really exist, and otherwise says exactly what's still missing.
 integrations_enabled: true
 integration_snooze_days: 14               # "Not now" — stay quiet for N days

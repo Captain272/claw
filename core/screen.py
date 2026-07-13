@@ -406,6 +406,214 @@ def _intersects(a, b):
                 a[1] + a[3] <= b[1] or a[1] >= b[1] + b[3])
 
 
+# ── form fields (core/autofill.py) ────────────────────────────────────────────
+#
+# ui_elements() above is built for POINTING: its `label` is "the best human name
+# for this thing", and it happily falls back to AXValue to get one. That is
+# exactly wrong for a form, twice over:
+#
+#   * A field's VALUE is not its NAME. An empty "Email" box whose AXValue is ""
+#     falls through to the placeholder and reads fine — but the moment Claw types
+#     into it, ui_elements() starts calling that field "ada@example.com". The
+#     label we matched on would change identity under us mid-fill.
+#   * Read-back needs BOTH, separately: the label to know which key it is, the
+#     value to check what we actually typed.
+#
+# So form fields get their own reader, which keeps label and value strictly apart
+# and additionally hands back the LIVE AXUIElement (`_el`). That handle is what
+# makes verification a closed loop: after typing we re-read AXValue straight off
+# the element we typed into — no second tree walk, no re-matching by coordinates,
+# no chance of confirming the wrong box.
+
+_INPUT_ROLES = {
+    "AXTextField", "AXTextArea", "AXSecureTextField", "AXSearchField",
+    "AXComboBox", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+}
+SECURE_ROLES = {"AXSecureTextField"}
+
+
+def _field_label(el):
+    """
+    The NAME of a field — never its contents.
+
+    AXValue is deliberately not consulted (see the note above). AXTitleUIElement
+    is: on the web that's the <label> element, which is often the only place the
+    human-visible "Mobile No." string actually lives.
+    """
+    for attr in ("AXTitle", "AXDescription"):
+        s = _ax_str(el, attr)
+        if s and len(s) <= 120:
+            return s
+    title_el = _ax_attr(el, "AXTitleUIElement")
+    if title_el is not None:
+        for attr in ("AXValue", "AXTitle", "AXDescription"):
+            s = _ax_str(title_el, attr)
+            if s and len(s) <= 120:
+                return s
+    for attr in ("AXPlaceholderValue", "AXHelp"):
+        s = _ax_str(el, attr)
+        if s and len(s) <= 120:
+            return s
+    return ""
+
+
+def focused_element(pid=None):
+    """
+    The element that currently has KEYBOARD FOCUS, or None.
+
+    This is the safety interlock for typing. A click that silently fails to focus
+    (page still settling, element moved, overlay swallowed it) leaves the keystrokes
+    to land wherever focus happens to be — another field, another app, a chat box.
+    For a password or a PAN that is not a failed fill, it's a disclosure. So
+    autofill.py confirms the intended field is focused BEFORE it types a character.
+    """
+    if not trusted():
+        return None
+    if pid is None:
+        app = active_app()
+        if not app:
+            return None
+        pid = app["pid"]
+    el = _app_element(pid)
+    if el is None:
+        return None
+    return _ax_attr(el, "AXFocusedUIElement")
+
+
+def is_focused(target):
+    """True when `target` (an element dict from input_fields) currently holds focus.
+    Identity is by ROLE + FRAME: the AXUIElement handle can be re-vended as a
+    different object for the same control, so comparing handles gives false
+    negatives, while role+frame pins the actual box on screen."""
+    try:
+        el = focused_element()
+        if el is None:
+            return False
+        if _ax_str(el, "AXRole") != target.get("role"):
+            return False
+        frame = _ax_frame(el)
+        if not frame:
+            return False
+        return (abs(frame[0] - target["x"]) <= 3 and abs(frame[1] - target["y"]) <= 3
+                and abs(frame[2] - target["w"]) <= 3 and abs(frame[3] - target["h"]) <= 3)
+    except Exception:
+        return False
+
+
+def element_value(el):
+    """
+    The live contents of a field, read straight from the element. '' when empty,
+    None when unreadable (element went stale, or it's a secure field macOS won't
+    expose). This is the read-back half of the fill loop.
+    """
+    if el is None:
+        return None
+    v = _ax_attr(el, "AXValue")
+    if v is None:
+        return None
+    try:
+        return str(v)
+    except Exception:
+        return None
+
+
+def _web_area(root, deadline, budget=400):
+    """
+    The AXWebArea inside a browser window — i.e. THE PAGE, without the browser
+    wrapped around it.
+
+    Without this, a form scan in Safari also returns the URL bar (an AXTextField
+    helpfully labelled "smart search field") and the tab strip. Both are fillable
+    controls by every test that matters, and the URL bar is the single worst place
+    on the machine to type someone's PAN into. Scope beats filtering: rather than
+    blacklist chrome by label, we simply never leave the page.
+
+    None for a native app (no web area) -> the caller walks the whole window.
+    """
+    seen, queue = 0, [(root, 0)]
+    while queue and seen < budget:
+        if time.monotonic() > deadline:
+            return None
+        el, depth = queue.pop(0)
+        seen += 1
+        if depth > 0 and _ax_str(el, "AXRole") == "AXWebArea":
+            return el
+        if depth > 8:
+            continue
+        for child in (_ax_attr(el, "AXChildren") or []):
+            queue.append((child, depth + 1))
+    return None
+
+
+def input_fields(window=None, max_n=None):
+    """
+    Every fillable control in the focused window:
+      [{role, label, placeholder, value, secure, x, y, w, h, _el}]
+
+    `label`  — what the field is CALLED ("Mobile No."), never what it contains.
+    `value`  — what it currently contains ('' = empty; None = unreadable/secure).
+    `_el`    — the live AXUIElement, so autofill can re-read THIS field after
+               typing into it instead of hunting for it again.
+    x/y      — TOP-LEFT in screen points (same space as ui_elements()).
+
+    [] — never raises — when Accessibility is off or the app has no AX tree
+    (Electron shells expose nothing; that's a browser-or-native-app job).
+    """
+    try:
+        max_n = int(max_n or config.get("autofill_max_fields", 40))
+        # A browser buries a form input 20+ groups deep — the pointer lane's depth
+        # of 12 finds nothing on a real web form. Its own budget, and a longer
+        # deadline: this runs on an explicit "fill this form", not a voice Q&A.
+        depth_cap = int(config.get("autofill_ax_depth", 40))
+        deadline = time.monotonic() + float(config.get("autofill_ax_timeout", 4.0))
+        win = window if window is not None else _focused_window()
+        if win is None:
+            return []
+        wframe = _ax_frame(win)
+        # In a browser, scan the PAGE, not the browser: the URL bar is an
+        # AXTextField too, and it must never be a fill target.
+        root = _web_area(win, deadline) or win
+
+        out, seen = [], 0
+        queue = [(root, 0)]
+        node_budget = int(config.get("autofill_ax_nodes", 4000))
+        while queue and len(out) < max_n and seen < node_budget:
+            if time.monotonic() > deadline:
+                break
+            el, depth = queue.pop(0)
+            seen += 1
+            if depth > depth_cap:
+                continue
+            if depth > 0:
+                role = _ax_str(el, "AXRole")
+                if role in _INPUT_ROLES:
+                    frame = _ax_frame(el)
+                    if frame and frame[2] >= 4 and frame[3] >= 4 and (
+                            not wframe or _intersects(frame, wframe)):
+                        secure = role in SECURE_ROLES
+                        out.append({
+                            "role": role,
+                            "label": _field_label(el),
+                            "placeholder": _ax_str(el, "AXPlaceholderValue"),
+                            "value": None if secure else (element_value(el) or ""),
+                            "secure": secure,
+                            "x": round(frame[0]), "y": round(frame[1]),
+                            "w": round(frame[2]), "h": round(frame[3]),
+                            "_el": el,
+                        })
+                elif role in _SKIP_ROLES:
+                    continue
+            children = _ax_attr(el, "AXChildren")
+            if children:
+                for child in children:
+                    queue.append((child, depth + 1))
+        # top-to-bottom, left-to-right: the order a human fills a form in
+        out.sort(key=lambda f: (f["y"], f["x"]))
+        return out[:max_n]
+    except Exception:
+        return []
+
+
 # ── the grounded context line ─────────────────────────────────────────────────
 
 def context_line():

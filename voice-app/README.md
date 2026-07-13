@@ -1,12 +1,12 @@
-# unmute
+# claw
 
-**Typing sucks. Just unmute.**
+**Typing sucks. Just claw.**
 
 A fast, local, voice-first dictation app for macOS. Press a key, speak, and clean
 text appears at your cursor — in any app. Bring your own [Groq](https://groq.com)
 API key; everything runs on your machine.
 
-> **Raw by default.** unmute pastes what you said, lightly cleaned — it never
+> **Raw by default.** claw pastes what you said, lightly cleaned — it never
 > rewrites or "formats" your words unless you explicitly ask it to. Formatting and
 > transforms happen on demand, via a spoken instruction.
 
@@ -47,7 +47,7 @@ the app, transcribed via Groq, and the result is pasted via the clipboard.
 ## Quick start
 
 ```bash
-git clone <your-fork-url> unmute && cd unmute
+git clone <your-fork-url> claw && cd claw
 npm install
 npm run dev          # compiles native helpers, then launches the app
 ```
@@ -61,7 +61,7 @@ On first launch:
 
 ## Permissions (macOS)
 
-unmute needs three permissions, all prompted on first use:
+claw needs three permissions, all prompted on first use:
 
 - **Microphone** — to record your voice.
 - **Accessibility** — to paste text and read your selection.

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ══════════════════════════════════════════
-   unmute DESIGN SYSTEM — CSS Implementation
+   claw DESIGN SYSTEM — CSS Implementation
 
    Single source of truth: DESIGN_SYSTEM.md
    Accent: Monochrome — white/grey only
@@ -10,32 +10,32 @@
 ══════════════════════════════════════════ */
 
 @theme {
-  /* ─── unmute Design Tokens ─── */
+  /* ─── claw Design Tokens ─── */
 
   /* Primary accent — monochrome white */
-  --color-unmute-accent: rgba(255, 255, 255, 0.88);
-  --color-unmute-accent-soft: rgba(255, 255, 255, 0.10);
-  --color-unmute-accent-glow: rgba(255, 255, 255, 0.20);
+  --color-claw-accent: rgba(255, 255, 255, 0.88);
+  --color-claw-accent-soft: rgba(255, 255, 255, 0.10);
+  --color-claw-accent-glow: rgba(255, 255, 255, 0.20);
 
   /* Surfaces — pure black glass, no grey/blue tint */
-  --color-unmute-surface: rgba(0, 0, 0, 0.82);
-  --color-unmute-surface-panel: rgba(0, 0, 0, 0.72);
-  --color-unmute-surface-raised: rgba(255, 255, 255, 0.05);
-  --color-unmute-surface-hover: rgba(255, 255, 255, 0.08);
-  --color-unmute-border: rgba(255, 255, 255, 0.10);
-  --color-unmute-border-focus: rgba(255, 255, 255, 0.25);
+  --color-claw-surface: rgba(0, 0, 0, 0.82);
+  --color-claw-surface-panel: rgba(0, 0, 0, 0.72);
+  --color-claw-surface-raised: rgba(255, 255, 255, 0.05);
+  --color-claw-surface-hover: rgba(255, 255, 255, 0.08);
+  --color-claw-border: rgba(255, 255, 255, 0.10);
+  --color-claw-border-focus: rgba(255, 255, 255, 0.25);
 
   /* Text on dark */
-  --color-unmute-text-primary: rgba(255, 255, 255, 1);
-  --color-unmute-text-secondary: rgba(255, 255, 255, 0.65);
-  --color-unmute-text-muted: rgba(255, 255, 255, 0.38);
+  --color-claw-text-primary: rgba(255, 255, 255, 1);
+  --color-claw-text-secondary: rgba(255, 255, 255, 0.65);
+  --color-claw-text-muted: rgba(255, 255, 255, 0.38);
 
   /* Semantic */
-  --color-unmute-success: #00C896;
-  --color-unmute-error: #FF4444;
-  --color-unmute-warning: #FFAA33;
+  --color-claw-success: #00C896;
+  --color-claw-error: #FF4444;
+  --color-claw-warning: #FFAA33;
 
-  /* Dashboard (main window) — Unmute design refresh */
+  /* Dashboard (main window) — claw design refresh */
   --color-cream: #F0EDE4;
   --color-cream-mid: #E6E1D6;
   --color-cream-dark: #D9D3C6;
@@ -163,7 +163,7 @@ body.widget-body #root {
 .animate-hud-exit  { animation: hud-exit 0.18s ease-in forwards; }
 
 /* ─── Radiation: White glow (dictation) ─── */
-@keyframes unmute-radiate-white {
+@keyframes claw-radiate-white {
   0%, 100% {
     box-shadow: 0 8px 32px rgba(0,0,0,0.35),
                 0 0 0 1px rgba(255,255,255,0.05) inset,
@@ -178,7 +178,7 @@ body.widget-body #root {
 }
 
 /* ─── Radiation: Bright white glow (instruction) ─── */
-@keyframes unmute-radiate-red {
+@keyframes claw-radiate-red {
   0%, 100% {
     box-shadow: 0 8px 32px rgba(0,0,0,0.35),
                 0 0 0 1px rgba(255,255,255,0.05) inset,
@@ -194,7 +194,7 @@ body.widget-body #root {
 }
 
 /* ─── Radiation: Sky blue glow (processing) ─── */
-@keyframes unmute-radiate-processing {
+@keyframes claw-radiate-processing {
   0%, 100% {
     box-shadow: 0 8px 32px rgba(0,0,0,0.35),
                 0 0 0 1px rgba(56,182,255,0.08) inset,
@@ -209,10 +209,10 @@ body.widget-body #root {
   }
 }
 
-.animate-radiate-white { animation: unmute-radiate-white 2s ease-in-out infinite; }
-.animate-radiate-red   { animation: unmute-radiate-red 2s ease-in-out infinite; }
-.animate-radiate-red-fast { animation: unmute-radiate-red 1.5s ease-in-out infinite; }
-.animate-radiate-processing { animation: unmute-radiate-processing 1.5s ease-in-out infinite; }
+.animate-radiate-white { animation: claw-radiate-white 2s ease-in-out infinite; }
+.animate-radiate-red   { animation: claw-radiate-red 2s ease-in-out infinite; }
+.animate-radiate-red-fast { animation: claw-radiate-red 1.5s ease-in-out infinite; }
+.animate-radiate-processing { animation: claw-radiate-processing 1.5s ease-in-out infinite; }
 
 /* ─── Dot pulse ─── */
 @keyframes dot-pulse-red {
@@ -300,7 +300,7 @@ body.widget-body #root {
 ══════════════════════════════════════════ */
 
 /* ─── Widget pill: opaque, minimal ─── */
-.unmute-pill {
+.claw-pill {
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -314,24 +314,24 @@ body.widget-body #root {
   max-width: 480px;
 }
 
-/* unmute dot inside pill */
-.unmute-pill-dot {
+/* claw dot inside pill */
+.claw-pill-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
 }
-.unmute-pill-dot--white {
+.claw-pill-dot--white {
   background: rgba(255, 255, 255, 0.88);
 }
-.unmute-pill-dot--red {
+.claw-pill-dot--red {
   background: rgb(255, 90, 90);
 }
-.unmute-pill-dot--processing {
+.claw-pill-dot--processing {
   background: rgb(56, 182, 255);
 }
 
-.unmute-pill-label {
+.claw-pill-label {
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.01em;
@@ -339,7 +339,7 @@ body.widget-body #root {
   color: rgba(255, 255, 255, 0.55);
 }
 
-.unmute-pill-timer {
+.claw-pill-timer {
   font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -347,17 +347,17 @@ body.widget-body #root {
   white-space: nowrap;
   transition: color 0.3s ease;
 }
-.unmute-pill-timer--warn {
+.claw-pill-timer--warn {
   color: #FFAA33;
 }
 
-.unmute-pill-waveform {
+.claw-pill-waveform {
   flex-shrink: 0;
   display: flex;
   align-items: center;
 }
 
-.unmute-pill-stop {
+.claw-pill-stop {
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -370,60 +370,60 @@ body.widget-body #root {
   transition: all 0.15s;
   background: rgba(255, 255, 255, 0.08);
 }
-.unmute-pill-stop:hover {
+.claw-pill-stop:hover {
   background: rgba(255, 255, 255, 0.14);
   transform: scale(1.08);
 }
-.unmute-pill-stop:active {
+.claw-pill-stop:active {
   transform: scale(0.96);
 }
 
-.unmute-pill-stop-icon {
+.claw-pill-stop-icon {
   width: 9px;
   height: 9px;
   border-radius: 2px;
 }
-.unmute-pill-stop-icon--white { background: rgba(255, 255, 255, 0.85); }
-.unmute-pill-stop-icon--red   { background: rgba(255, 255, 255, 0.85); }
+.claw-pill-stop-icon--white { background: rgba(255, 255, 255, 0.85); }
+.claw-pill-stop-icon--red   { background: rgba(255, 255, 255, 0.85); }
 
 /* ─── Pill: Processing state ─── */
-.unmute-pill-processing {
+.claw-pill-processing {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-.unmute-pill-shimmer {
+.claw-pill-shimmer {
   width: 80px;
   height: 3px;
   border-radius: 2px;
   background: linear-gradient(90deg, rgba(255,255,255,0.05), rgba(255,255,255,0.30), rgba(255,255,255,0.05));
   background-size: 200% 100%;
 }
-.unmute-pill-shimmer--processing {
+.claw-pill-shimmer--processing {
   background: linear-gradient(90deg, rgba(56,182,255,0.08), rgba(56,182,255,0.40), rgba(56,182,255,0.08));
   background-size: 200% 100%;
 }
 
-.unmute-pill-dots {
+.claw-pill-dots {
   display: flex;
   gap: 3px;
   align-items: center;
 }
-.unmute-pill-dots span {
+.claw-pill-dots span {
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.65);
 }
-.unmute-pill-dots--processing span {
+.claw-pill-dots--processing span {
   background: rgba(56, 182, 255, 0.75);
 }
-.unmute-pill-dots span:nth-child(2) { animation-delay: 0.15s; }
-.unmute-pill-dots span:nth-child(3) { animation-delay: 0.3s; }
+.claw-pill-dots span:nth-child(2) { animation-delay: 0.15s; }
+.claw-pill-dots span:nth-child(3) { animation-delay: 0.3s; }
 
 /* ─── Pill: Output/Success state ─── */
-.unmute-pill-success-icon {
+.claw-pill-success-icon {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -434,7 +434,7 @@ body.widget-body #root {
   flex-shrink: 0;
 }
 
-.unmute-pill-output-text {
+.claw-pill-output-text {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.65);
   overflow: hidden;
@@ -444,7 +444,7 @@ body.widget-body #root {
 }
 
 /* ─── Pill: Cancelled state ─── */
-.unmute-pill-cancel-icon {
+.claw-pill-cancel-icon {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -455,13 +455,13 @@ body.widget-body #root {
   flex-shrink: 0;
 }
 
-.unmute-pill-cancel-text {
+.claw-pill-cancel-text {
   font-size: 12px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.45);
 }
 
-.unmute-pill-undo {
+.claw-pill-undo {
   padding: 5px 14px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.10);
@@ -473,20 +473,20 @@ body.widget-body #root {
   transition: all 0.15s;
   margin-left: auto;
 }
-.unmute-pill-undo:hover {
+.claw-pill-undo:hover {
   background: rgba(255, 255, 255, 0.16);
   transform: scale(1.04);
 }
-.unmute-pill-undo:active {
+.claw-pill-undo:active {
   transform: scale(0.96);
 }
 
 /* ─── Pill: Fallback warning state (raw transcript used) ─── */
-.unmute-pill--fallback {
+.claw-pill--fallback {
   /* inline pill — same shape as default pill */
 }
 
-.unmute-pill-fallback-icon {
+.claw-pill-fallback-icon {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -497,7 +497,7 @@ body.widget-body #root {
   flex-shrink: 0;
 }
 
-.unmute-pill-fallback-text {
+.claw-pill-fallback-text {
   font-size: 11px;
   font-weight: 600;
   color: rgba(255, 170, 51, 0.80);
@@ -511,7 +511,7 @@ body.widget-body #root {
 }
 
 /* ─── Pill: Error state ─── */
-.unmute-pill--error {
+.claw-pill--error {
   height: auto;
   min-height: 44px;
   padding: 8px 14px;
@@ -519,7 +519,7 @@ body.widget-body #root {
   align-items: flex-start;
 }
 
-.unmute-pill-error-icon {
+.claw-pill-error-icon {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -532,14 +532,14 @@ body.widget-body #root {
   margin-top: 2px;
 }
 
-.unmute-pill-error-content {
+.claw-pill-error-content {
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
 }
 
-.unmute-pill-error-text {
+.claw-pill-error-text {
   font-size: 12px;
   font-weight: 500;
   color: rgba(255, 68, 68, 0.80);
@@ -549,18 +549,18 @@ body.widget-body #root {
   max-width: 300px;
 }
 
-.unmute-pill-error-hint {
+.claw-pill-error-hint {
   font-size: 10px;
   color: rgba(255, 255, 255, 0.35);
   white-space: nowrap;
 }
 
 /* ─── Pill: Too-short state ─── */
-.unmute-pill--muted {
+.claw-pill--muted {
   opacity: 0.65;
 }
 
-.unmute-pill-muted-icon {
+.claw-pill-muted-icon {
   width: 24px;
   height: 24px;
   border-radius: 50%;
@@ -571,32 +571,32 @@ body.widget-body #root {
   flex-shrink: 0;
 }
 
-.unmute-pill-muted-text {
+.claw-pill-muted-text {
   font-size: 12px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.35);
 }
 
 /* ─── Pill: Helper / branding ─── */
-.unmute-pill-helper {
+.claw-pill-helper {
   font-size: 9px;
   color: rgba(255, 255, 255, 0.22);
   white-space: nowrap;
 }
 
-.unmute-pill-brand {
+.claw-pill-brand {
   display: flex;
   align-items: center;
   gap: 4px;
   margin-left: auto;
 }
-.unmute-pill-brand-dot {
+.claw-pill-brand-dot {
   width: 4px;
   height: 4px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.50);
 }
-.unmute-pill-brand-text {
+.claw-pill-brand-text {
   font-family: var(--font-display);
   font-size: 8px;
   font-weight: 800;

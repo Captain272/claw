@@ -1,0 +1,292 @@
+"""
+Lane behaviour + the response contract.
+
+EVERY lane must return {route, answer, speak, note_path}. The Electron front-end
+destructures those four keys unconditionally; a lane that omits one is a crash in
+the renderer, not a Python traceback anyone would see.
+
+Lane extras are contractual too: `targets`+`point` (point/guide), `job_id` (agent).
+"""
+import pytest
+
+from core import router
+
+CONTRACT = ("route", "answer", "speak", "note_path")
+
+
+def assert_contract(result):
+    assert isinstance(result, dict), result
+    for key in CONTRACT:
+        assert key in result, f"lane result is missing the {key!r} key: {result}"
+    assert isinstance(result["route"], str) and result["route"]
+    assert isinstance(result["speak"], str)
+
+
+# --------------------------------------------------------------------------
+# The four-key contract, every lane.
+# --------------------------------------------------------------------------
+def test_fast_lane_contract(fake_llm):
+    r = router.answer("hello there", lane="fast")
+    assert_contract(r)
+    assert r["route"] == "fast"
+    assert r["answer"] == fake_llm.reply
+    assert r["speak"] == "An answer."          # the SUMMARY: line, not the body
+
+
+def test_research_lane_contract(fake_llm, monkeypatch):
+    from core import memory
+    monkeypatch.setattr(memory, "search", lambda *a, **k: [])
+    monkeypatch.setattr(memory, "save_note", lambda **k: "/tmp/note.md")
+    r = router.answer("research the latest on rust async", save=True)
+    assert_contract(r)
+    assert r["route"] == "research"
+    assert r["note_path"] == "/tmp/note.md"
+
+
+def test_capture_lane_contract(fake_llm, monkeypatch):
+    from core import memory
+    monkeypatch.setattr(memory, "capture_fact", lambda fact: f"/vault/{fact[:5]}.md")
+    r = router.answer("remember that my flight is at 6pm")
+    assert_contract(r)
+    assert r["route"] == "capture"
+    # the trigger phrase is STRIPPED — we store the fact, not the command
+    assert r["answer"] == "Saved: my flight is at 6pm"
+    assert r["note_path"] is not None
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "LIVE BUG (core/router.py:_CAPTURE_STRIP). The strip regex ends in `\\s+`, so it "
+    "only matches a trigger FOLLOWED BY MORE TEXT. A bare 'remember that' is therefore "
+    "never stripped, `fact` is never empty, and the `if not fact:` -> 'What should I "
+    "remember?' guard is DEAD CODE — unreachable for every capture trigger. Claw instead "
+    "files a vault note whose body is the literal phrase 'remember that'. "
+    "FIX: make the trailing whitespace optional — `)\\s*` instead of `)\\s+`."))
+def test_capture_with_nothing_to_capture_asks_instead_of_saving(fake_llm, monkeypatch):
+    from core import memory
+    called = []
+    monkeypatch.setattr(memory, "capture_fact", lambda f: called.append(f))
+    r = router.answer("remember that")
+    assert_contract(r)
+    assert not called, "an empty fact must not be written to the vault"
+    assert "what should i remember" in r["speak"].lower()
+
+
+def test_recall_lane_contract(fake_llm, monkeypatch):
+    from core import memory
+    monkeypatch.setattr(memory, "context_block",
+                        lambda q, limit=5: ("=== note ===\nPricing is usage-based.",
+                                            ["Pricing"]))
+    r = router.answer("what did I decide about pricing")
+    assert_contract(r)
+    assert r["route"] == "recall"
+    assert r["sources"] == ["Pricing"]
+
+
+def test_recall_with_no_notes_says_so_and_does_not_ask_the_model(fake_llm, monkeypatch):
+    from core import memory
+    monkeypatch.setattr(memory, "context_block", lambda q, limit=5: ("", []))
+    r = router.answer("what did I decide about pricing")
+    assert_contract(r)
+    assert r["route"] == "recall"
+    assert "don't have anything" in r["answer"].lower()
+    assert fake_llm.calls == [], (
+        "recall with an empty vault must NOT call the model — that is exactly how a "
+        "lane invents an answer it has no source for")
+
+
+def test_status_lane_contract(fake_llm, monkeypatch):
+    from core import jobs
+    monkeypatch.setattr(jobs, "status_summary", lambda: "Nothing running.")
+    monkeypatch.setattr(jobs, "list_jobs", lambda: [])
+    r = router.answer("what are my agents doing")
+    assert_contract(r)
+    assert r["route"] == "status"
+    assert r["jobs"] == []
+
+
+def test_agent_lane_returns_job_id_and_does_not_block(fake_llm, monkeypatch):
+    from core import jobs
+    monkeypatch.setattr(jobs, "submit", lambda q: "job-123")
+    r = router.answer("schedule a follow up for Friday")
+    assert_contract(r)
+    assert r["route"] == "agent"
+    assert r["job_id"] == "job-123", "the agent lane's whole contract is the job id"
+
+
+def test_think_lane_contract(fake_llm):
+    r = router.answer("figure out why the build is flaky")
+    assert_contract(r)
+    assert r["route"] == "think"
+    assert fake_llm.calls[0]["kind"] == "think"   # tools lane, not the one-shot lane
+
+
+def test_screen_lane_contract(fake_llm, monkeypatch):
+    from core import context
+    monkeypatch.setattr(context, "screen_block", lambda *a, **k: "APP: Mail")
+    monkeypatch.setattr(context, "with_screen", lambda s: s + "\nAPP: Mail")
+    r = router.answer("summarize that message")
+    assert_contract(r)
+    assert r["route"] == "screen"
+
+
+# --------------------------------------------------------------------------
+# point lane: targets + point back-compat contract
+# --------------------------------------------------------------------------
+def _fake_pointer(monkeypatch, result):
+    import core.pointer as pointer
+    monkeypatch.setattr(pointer, "point_to", lambda *a, **k: result)
+    return pointer
+
+
+def test_point_lane_returns_targets_and_backcompat_point(fake_llm, monkeypatch):
+    _fake_pointer(monkeypatch, {
+        "found": True, "action": "click", "label": "Submit",
+        "x": 100, "y": 200, "w": 80, "h": 30, "kind": "ax",
+    })
+    r = router.answer("click the submit button")
+    assert_contract(r)
+    assert r["route"] == "point"
+    assert r["targets"] == [{"x": 100, "y": 200, "w": 80, "h": 30,
+                             "label": "Submit", "kind": "ax"}]
+    # back-compat: `point` is always the FIRST target's x/y
+    assert r["point"] == {"x": 100, "y": 200}
+    assert r["target"]["action"] == "click"
+
+
+def test_point_lane_not_found_still_honours_the_contract(fake_llm, monkeypatch):
+    _fake_pointer(monkeypatch, {"found": False, "error": "target not found"})
+    r = router.answer("click the submit button")
+    assert_contract(r)
+    assert r["targets"] == []
+    assert r["point"] is None, "clients read point unconditionally — it must be None, absent"
+    assert "couldn't find that" in r["speak"].lower()
+
+
+def test_type_in_extracts_the_text_and_the_field(fake_llm, monkeypatch):
+    import core.pointer as pointer
+    seen = {}
+
+    def fake(instruction, image_path=None, click=False, double=False, type_text=None):
+        seen.update(instruction=instruction, click=click, type_text=type_text)
+        return {"found": True, "action": "click+type", "label": "Email",
+                "x": 5, "y": 6, "kind": "ax"}
+
+    monkeypatch.setattr(pointer, "point_to", fake)
+    r = router.answer("type my email into the login field")
+    assert_contract(r)
+    assert seen["type_text"] == "my email"
+    assert seen["instruction"] == "the login field"
+    assert seen["click"] is True
+    assert "typed that in" in r["speak"]
+
+
+# ==========================================================================
+# REGRESSION — the save-precedence bug.
+#
+#   want_save = save if save is not None else bool(...) or True
+#
+# `X if C else Y or True` parses as `X if C else (Y or True)`, so the else-branch
+# was ALWAYS True: every research query wrote a vault note, whether or not the
+# user asked for one. save=False was the only thing that could stop it.
+# ==========================================================================
+class TestRegressionSavePrecedence:
+
+    @pytest.fixture(autouse=True)
+    def _mem(self, monkeypatch):
+        from core import memory
+        self.saved = []
+        monkeypatch.setattr(memory, "search", lambda *a, **k: [])
+        monkeypatch.setattr(memory, "save_note",
+                            lambda **k: (self.saved.append(k), "/vault/n.md")[1])
+
+    def test_no_save_intent_and_no_flag_does_NOT_write_a_note(self, fake_llm):
+        """The bug: this wrote a note every single time."""
+        r = router.answer("what is a bloom filter")     # research lane, no save intent
+        assert r["route"] == "research"
+        assert self.saved == [], (
+            "a research query with no save intent wrote a vault note anyway — this is "
+            "the `... else bool(...) or True` precedence bug, which is ALWAYS True.")
+        assert r["note_path"] is None
+
+    def test_explicit_save_intent_DOES_write_a_note(self, fake_llm):
+        # "research" is itself a _SAVE_INTENT verb — this is the positive control
+        # that proves the fix above didn't just disable saving altogether.
+        r = router.answer("research the tax deadline")
+        assert r["route"] == "research"
+        assert self.saved, "an explicit save intent must still persist the note"
+        assert r["note_path"] == "/vault/n.md"
+
+    def test_save_true_overrides_absent_intent(self, fake_llm):
+        router.answer("what is a bloom filter", save=True)
+        assert self.saved
+
+    def test_save_false_overrides_present_intent(self, fake_llm):
+        router.answer("research the tax deadline", save=False)
+        assert self.saved == [], "save=False must beat a save phrase in the text"
+
+    @pytest.mark.xfail(strict=True, reason=(
+        "LIVE BUG — two regexes in core/router.py directly contradict each other. "
+        "`_SAVE_INTENT` lists 'save this' as a phrase that makes the RESEARCH lane "
+        "persist a note. But 'save this' is also a `capture_triggers` entry, and "
+        "classify() checks capture BEFORE research — so 'research X and save this' "
+        "classifies as `capture` and can NEVER reach the research lane. The user asks "
+        "for research and gets no research at all: the vault receives a note whose body "
+        "is their own command, verbatim. The 'save this' arm of _SAVE_INTENT is "
+        "unreachable dead code. FIX: in classify(), skip the capture lane when the "
+        "utterance also carries a research/agent trigger, or drop 'save this' from "
+        "capture_triggers in config.yaml."))
+    def test_research_and_save_this_reaches_research_not_capture(self, fake_llm):
+        r = router.answer("research the tax deadline and save this")
+        assert r["route"] == "research", (
+            f"routed to {r['route']!r} — the user asked for research and got none")
+        assert self.saved
+
+
+class TestRegressionScreenTriggerSubstring:
+    """
+    LIVE BUG — the same class as the "click home" bug, in a different trigger list.
+
+    `_wants_screen()` does a BARE SUBSTRING match over `screen_triggers`, which
+    contains "here" and "this". "here" is a substring of "t-here" and "w-here", so
+    ordinary conversation gets diverted into the screen lane: "hello there",
+    "is anyone there", "where should I start" all take a screenshot and ask the
+    model about the user's screen.
+
+    FIX: match on word boundaries — `re.search(rf"\\b{re.escape(t)}\\b", low)` —
+    instead of `t in low`.
+    """
+
+    @pytest.mark.parametrize("query", ["hello there", "is anyone there"])
+    @pytest.mark.xfail(strict=True, reason=(
+        "screen_triggers are substring-matched, so 'here' matches inside 'there'"))
+    def test_ordinary_conversation_is_not_a_screen_question(self, query):
+        assert not router._wants_screen(query), (
+            f"{query!r} was treated as a question about the screen because the trigger "
+            f"'here' is a substring of 'there'")
+
+    def test_a_real_screen_question_still_wants_the_screen(self):
+        """Positive control — the fix must not break the lane it protects."""
+        assert router._wants_screen("what's on my screen")
+        assert router._wants_screen("explain this error")
+
+
+# --------------------------------------------------------------------------
+# _split_summary — what actually gets SPOKEN. A regression here means Claw reads
+# a 2000-word essay out loud.
+# --------------------------------------------------------------------------
+class TestSplitSummary:
+
+    def test_summary_line_wins(self):
+        body, speak = router._split_summary("Long body here.\nSUMMARY: The point.")
+        assert speak == "The point."
+        assert "SUMMARY" not in body
+
+    def test_short_text_is_spoken_whole(self):
+        body, speak = router._split_summary("Yes.")
+        assert speak == "Yes."
+
+    def test_long_text_without_summary_is_trimmed_to_two_sentences(self):
+        text = "One. Two. Three. " + ("filler " * 100)
+        body, speak = router._split_summary(text)
+        assert speak == "One. Two."
+        assert len(speak) < len(text)

@@ -5,6 +5,12 @@ uvicorn==0.49.0
 python-multipart==0.0.32
 PyYAML==6.0.3
 requests==2.34.2
+# Agent lane (core/brain.py) — the official Claude Agent SDK: Claude Code as a
+# library (agent loop, built-in tools, MCP servers, subagents, sessions). It drives
+# the local `claude` CLI, so it authenticates on the user's SUBSCRIPTION via the
+# CLI's own OAuth login — it needs NO ANTHROPIC_API_KEY, and none must ever be added.
+# This replaced OpenClaw (which needed a gateway daemon on :18789).
+claude-agent-sdk==0.2.116
 # STT (local, MLX)
 parakeet-mlx==0.5.2
 mlx==0.31.2

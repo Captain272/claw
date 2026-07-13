@@ -1,6 +1,6 @@
-# Contributing to unmute
+# Contributing to claw
 
-Thanks for your interest in improving unmute! This is a small, focused macOS
+Thanks for your interest in improving claw! This is a small, focused macOS
 dictation app — contributions that keep it fast, local, and simple are very welcome.
 
 ## Getting set up

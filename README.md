@@ -1,160 +1,290 @@
-# Claw — personal voice copilot
+# Claw
 
-A system-wide voice assistant for Abhijeeth's Mac mini. Press a hotkey on **any**
-screen, talk, and Claw answers out loud — grounded in everything it knows about you,
-with research and decisions saved into your Obsidian vault as a living graph.
-
-Not a chatbot in a tab. It belongs to the machine.
-
-> Rewritten from the old `job-radar` project. The job scanner lives in `RETIRED/`.
-
-## What it is
+**A system-wide voice copilot for macOS.** Press a hotkey on any screen, talk, and
+Claw answers out loud — grounded in your Obsidian vault, aware of what’s on screen,
+and able to click, research, and run background agents. Not a chatbot in a tab.
+It belongs to the machine.
 
 ```
- hotkey on any screen
-        │  speak
-        ▼
- ┌─────────────┐   local STT (parakeet-mlx, M4-native)
- │  voice-app  │──────────────┐
- │  (Electron) │   screenshot │  transcript + screen context
- └─────────────┘              ▼
-                       ┌───────────────┐   fast: OpenRouter chat (~1-3s)
-                       │   Claw Core   │   research: web-grounded model -> note in Obsidian
-                       │   (FastAPI)   │   agent: OpenClaw tools / automations / schedules
-                       └───────┬───────┘
-            ┌──────────────────┼───────────────────┐
-            ▼                  ▼                   ▼
-     Obsidian vault      OpenClaw brain        kokoro-mlx
-     (Winterfell)        (tools, schedules)    (neural voice, local)
+  hold Right Option · speak · release
+              │
+              ▼
+     ┌────────────────┐     local STT (parakeet-mlx)
+     │   voice-app    │──── transcript + optional screenshot
+     │   (Electron)   │
+     └───────┬────────┘
+             │  POST /ask  or  /listen
+             ▼
+     ┌────────────────┐
+     │   Claw Core    │  FastAPI · loopback :8848
+     │   core/router  │──► classify → lane → {answer, speak, …}
+     └───────┬────────┘
+             │
+     ┌───────┼────────┬──────────┬────────────┐
+     ▼       ▼        ▼          ▼            ▼
+  Obsidian  Brave   Claude    Accessibility  kokoro-mlx
+  vault     search  Agent SDK  + pointer     (neural TTS)
 ```
 
-Lanes, fastest-capable-first (see `config.yaml` triggers):
+> Rewritten from the old `job-radar` project. The job scanner lives in `RETIRED/`
+> and is frozen — never modify it.
 
-| Lane | When | Engine | Speed |
-|---|---|---|---|
-| **fast** | quick chat / reasoning | provider chain / claude-cli | ~1-3s |
-| **research** | "research / find / what is …" | Brave + chain (saves a note on save-intent) | ~3-8s |
-| **recall** | "what did I / my notes on …" | vault + supermemory retrieval | ~1-3s |
-| **capture** | "remember that …" | direct vault write | instant |
-| **screen** | "what's this / what am I looking at" | OS context (app + window + URL) + vision | ~1-4s |
-| **guide** | "teach me / walk me through …" | OS-grounded plan + a boxed `targets` list (one per step) | ~3-8s |
-| **point** | "click on / type in …" | Accessibility locate (real element box) → vision fallback + mouse-controller | ~0.5-5s |
-| **agent** | "schedule / send / run / claw agent …" | OpenClaw agent as a background job (`/jobs`) | async ack, notify on done |
-| **status** | "what are my agents doing?" | job registry | instant |
+---
 
-Always-on wake mode: `./scripts/wake.sh` — say "hey claw …" (chat) or
-"claw agent …" (background agent); everything else is dropped locally. Barge-in
-supported: start talking and Claw stops speaking.
+## Why it feels different
 
-The slow `claude-cli` OpenClaw backend is deliberately kept *off* the conversational
-path — that's what made the bare assistant "feel like ChatGPT."
+Four rules drive every design choice:
 
-### Screen awareness (OS-grounded)
+1. **Fast conversational path.** Voice Q&A must answer in ~1–3s. The slow agent
+   (Claude Agent SDK, 20–300s) runs only as a **background job** — never on the
+   hot path that made earlier builds “feel like ChatGPT.”
+2. **Fail soft everywhere.** Dead providers, dry quota, missing permissions,
+   hung subprocesses — all degrade to a spoken sentence. An outage must never
+   crash the assistant.
+3. **Speech-first.** Replies are concise, no markdown headers, with a `SUMMARY:`
+   line for TTS. Speech streams sentence-by-sentence as the model generates.
+4. **Vault is truth.** Obsidian markdown is the canonical memory. supermemory is
+   only a retrieval index with vault fallback — every fact Claw “knows” is a
+   file you can open and correct.
 
-The on-screen lanes don't guess from pixels. `core/screen.py` reads macOS directly:
-**NSWorkspace** for the frontmost app, the **Accessibility API** for the focused
-window's title/bounds and the real frames of its interactive controls, and
-**AppleScript** for a browser's active-tab URL. That context is prepended to the
-screen/guide/point prompts (so Claw *knows* it's on github.com in Chrome), and
-`core/pointer.py` resolves click targets against those AX elements **before**
-falling back to the vision model — an exact centre plus a true bounding box.
+---
 
-Lanes return `targets: [{x, y, w?, h?, label?, kind?, step?}]` in screen points
-(`point` is still populated for back-compat). The Electron overlay draws a tight
-**box** when `w`/`h` are known (a real Accessibility frame) and the old pulsing
-**ring** when only a vision point is. Needs Accessibility permission (already in
-onboarding) plus Automation for the URL; both fail soft to the old behavior.
-Knobs: the `screen_*` keys in `config.yaml`.
-
-## Layout
-
-```
-core/
-  server.py    FastAPI on loopback — /ask, /listen, /health
-  router.py    lane selection (fast | research | agent) + persistence
-  fast.py      direct OpenRouter (chat + web-grounded research)
-  openclaw.py  bridge to the OpenClaw brain + reads the OpenRouter key
-  context.py   personal context (USER.md + relevant vault notes)
-  memory.py    Obsidian vault: notes, [[links]], daily log, retrieval
-  stt.py       local speech-to-text (parakeet-mlx)
-  tts.py       local neural speech (kokoro-mlx) + macOS `say` fallback
-config.yaml    vault path, models, voice, triggers
-voice-app/     Electron front-end (refactored from unmute-dictation) — hotkey + screen
-scripts/claw.sh  launcher: starts the OpenClaw gateway, then Claw Core
-RETIRED/       the old job-radar scanner
-```
-
-## Run
+## Quick start
 
 ```bash
 # one-time
 brew install ffmpeg
 pyenv local 3.12.3 && python -m venv .venv
-.venv/bin/pip install parakeet-mlx mlx fastapi "uvicorn[standard]" pyyaml \
-                      pyobjc-framework-Cocoa python-multipart soundfile requests \
-                      numpy pynput
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --no-deps kokoro-mlx   # see SETUP.md — avoids pulling torch
 
-# start core (also brings up the OpenClaw gateway)
+# start Core + supermemory
 ./scripts/claw.sh
+
+# smoke test (no mic)
+curl -s localhost:8848/health
+curl -s localhost:8848/ask -H 'content-type: application/json' \
+  -d '{"text":"what is 2 plus 2"}'
 ```
 
-Then talk to it:
+Daily use: `./scripts/talk.sh` (hold-to-talk) or `./scripts/wake.sh` (always-on
+“hey claw …”). Full setup, permissions, and packaging → **[SETUP.md](SETUP.md)**.
+
+---
+
+## Lanes
+
+Classification is **keyword matching** in `core/router.py` — zero model calls on
+the common path. Triggers live in `config.yaml`; order matters (point before
+status before capture before recall …).
+
+| Lane | When you say… | What runs | Speed |
+|---|---|---|---|
+| **point** | “click home”, “type X into …” | Accessibility locate → mouse | ~0.5–5s |
+| **status** | “what are my agents doing?” | job registry | instant |
+| **capture** | “remember that …” | direct vault write | instant |
+| **recall** | “what did I decide about …” | vault + supermemory | ~1–3s |
+| **screen** | “summarize that”, “what’s this” | OS context + vision | ~1–4s |
+| **guide** | “teach me / walk me through …” | plan + boxed UI targets | ~3–8s |
+| **think** | “think through / figure out why …” | deeper CLI pass (opus) | ~10–30s |
+| **agent** | “schedule / send / claw agent …” | Claude Agent SDK as `/jobs` | async ack |
+| **research** | “research / look up / latest …” | Brave + chain → optional note | ~3–8s |
+| **fast** | everything else | provider chain / `claude` CLI | ~1–3s |
+
+Always-on wake: say **“hey claw …”** (chat) or **“claw agent …”** (background
+job); everything else is dropped locally. Barge-in stops speech the moment you
+start talking.
+
+---
+
+## Code walkthrough
+
+Claw is two processes that talk over loopback HTTP.
+
+### 1. The request path (end-to-end)
+
+```
+mic / hotkey
+    → voice-app records audio (or you POST text)
+    → Core: POST /listen  (STT)  or  POST /ask
+    → router.classify(text)           # pure, trigger-based
+    → router.answer(_stream)          # lane handler
+    → { route, answer, speak, note_path, …extras }
+    → TTS speaks `speak` (streaming deltas when the lane supports it)
+    → Electron draws buddy state / overlay targets / job celebration
+```
+
+**Contract every lane returns** (Electron depends on these keys):
+
+```json
+{
+  "route": "fast",
+  "answer": "full text for the UI / vault",
+  "speak": "short speech-friendly summary",
+  "note_path": null,
+  "targets": [{ "x": 120, "y": 340, "w": 80, "h": 24, "label": "…" }],
+  "job_id": "…"
+}
+```
+
+`targets` drive the overlay: a tight **box** when Accessibility gave `w`/`h`, a
+pulsing **ring** when only vision returned a point. `point` is kept for back-compat.
+
+---
+
+### 2. `core/` — Claw Core (Python 3.12 / FastAPI)
+
+| File | Role |
+|---|---|
+| **`server.py`** | Loopback HTTP. `/health`, `/ask`, `/listen`, `/speak`, `/jobs`, `/skills`, OpenAI-compatible `/v1/chat/completions` bridge onto the local `claude` CLI. Streams TTS via `SentenceSpeaker` as deltas arrive. |
+| **`router.py`** | The orchestrator. `classify()` picks a lane; `answer` / `answer_stream` run it, persist, return the contract. Docstrings here are the design bible — read them before changing routing. |
+| **`config.py`** | Loads `config.yaml` (dev) or `~/.claw/config.yaml` (packaged). **Never hardcode** ports, models, paths, or triggers. |
+| **`fast.py`** | Fast lane: `claude -p` (keyless subscription) or the `llm_chain` of OpenAI-compatible providers. Self-escalates to **think** when the model replies with the `NEED_TOOLS` sentinel. |
+| **`think.py`** | Synchronous deeper pass with CLI tools (`Read`, `WebSearch`). Spoken ack fires immediately so you’re not left in silence. |
+| **`brain.py`** | Agent lane — thin wrapper over the **Claude Agent SDK**. In-process, no gateway daemon. Auth = local `claude` CLI OAuth (subscription). Tool fence is `agent_tools` in config (`allowed_tools` only auto-approves). |
+| **`jobs.py`** | Background job registry. Agent turns ack immediately with `job_id`; completion → notification + speech + vault note. Buddy celebrates when Companion polls `/jobs`. |
+| **`agents.py`** | Saved, schedulable agents (`~/.claw/agents/*.md`). Same job machinery as one-shot “claw agent …”. Honest about laptop constraints: nothing fires while Claw is quit or the Mac is asleep. |
+| **`context.py`** | Assembles the system prompt: Tier‑0 profile + skills + relevant vault notes (+ OS screen block for on-screen lanes). |
+| **`profile.py`** | Tier 0 — who you are. Reads `<vault>/USER.md` into **every** lane, unconditionally. One fact, one home. |
+| **`profile_store.py`** + **`autofill.py`** | Typed autofill facts (`~/.claw/profile.yaml`). Lookup returns one value or nothing — never a fuzzy guess for a PAN/phone. Sensitive values never enter prompts; substituted only at type time. |
+| **`memory.py`** | Obsidian vault: notes with `[[wikilinks]]`, daily log, keyword retrieval, auto-capture (from **your** utterance only — never the model’s answer), supersession of stale facts by `fact_key`. |
+| **`memory_backend.py`** | `vault` \| `supermemory` retrieval. Vault stays canonical; supermemory fails soft. |
+| **`screen.py`** | OS-grounded context: NSWorkspace (frontmost app), Accessibility (window + real control frames), AppleScript (browser URL). |
+| **`pointer.py`** | Resolves click targets against AX elements **before** vision fallback; drives mouse-controller. |
+| **`skills.py`** | Skills Library (`~/.claw/skills/*.md`). Active skill bodies inject into the system prompt — toggling one in Settings changes real replies. |
+| **`integrations.py`** | “Connect Gmail / Calendar / …” pitches + MCP registry (`~/.claw/mcp.json`). |
+| **`stt.py`** / **`tts.py`** | Local parakeet-mlx STT; kokoro-mlx neural TTS with macOS `say` fallback. Streaming sentence playback + barge-in. |
+| **`log.py`** | Structured logging with `[claw]` prefix; redacts secrets on the composed line. |
+
+Entry: `python -m core.server` (what `./scripts/claw.sh` starts).
+
+---
+
+### 3. `voice-app/` — Electron front-end
+
+electron-vite · React 19 · Tailwind 4. Main process owns OS integration; renderers
+are sandboxed and talk only through `preload.ts` IPC.
+
+| Area | What it does |
+|---|---|
+| **`electron/main.ts`** | App lifecycle, global hotkey, settings, wires buddy / overlay / notch / tray. |
+| **`electron/clawCore.ts`** | Talks to Core at `127.0.0.1:8848`; health poll → offline pill / buddy `offline`. |
+| **`electron/backend.ts`** | Spawns Core (repo `.venv` in dev; bundled PyInstaller binary when packaged). |
+| **`electron/buddy.ts`** | Transparent, click-through, always-on-top companion that follows the cursor. |
+| **`electron/overlay.ts`** | Full-screen highlight boxes/rings for `targets` from guide/point. |
+| **`electron/keyboard.ts`** | Global hold-to-talk (Accessibility permission). |
+| **`renderer/buddy/`** | SVG buddy states: idle / listening / thinking / speaking / celebrating / offline. |
+| **`renderer/overlay/`** | Draws the highlight + caption. |
+| **`renderer/app/`** | Settings, Skills gallery, Agents, Onboarding, History, Companion chat. |
+
+Packaged installs seed config at `~/.claw/config.yaml` and ship Core inside the
+`.app` bundle (`./scripts/build-core.sh`).
+
+---
+
+### 4. Memory model (three tiers)
+
+```
+Tier 0  profile.py     USER.md          always injected · small · stable
+Tier 1  memory.py      vault/claw/      episodic facts · retrieved on relevance
+        + autosupercession by fact_key · never stores model hallucinations
+Index   memory_backend supermemory      semantic search · vault fallback
+```
+
+Auto-capture runs on a background thread after a turn: a free local first-person
+regex, then a model gate that must agree the fact is durable. It reads **only
+what you said**.
+
+---
+
+### 5. Screen awareness (not pixel guessing)
+
+On-screen lanes (`screen` / `guide` / `point`) prepend `context.screen_block()`:
+
+- **NSWorkspace** → frontmost app  
+- **Accessibility API** → focused window title/bounds + real frames of controls  
+- **AppleScript** → browser active-tab URL  
+- **Screenshot** still rides along — AX knows names/frames; vision reads canvases  
+
+Missing Accessibility or Automation permission fails soft to pixels-only behavior.
+Knobs: the `screen_*` keys in `config.yaml`.
+
+---
+
+### 6. Config & secrets
+
+| | |
+|---|---|
+| **Source of truth** | `config.yaml` (dev) / `~/.claw/config.yaml` (packaged) |
+| **Secrets** | `.env` (gitignored) via `core/creds.py` — never committed, never logged |
+| **Keys** | Any one live key in `llm_chain` is enough; `prefer_claude_cli: true` runs keyless on the Claude subscription |
+| **Voice** | `tts.engine: kokoro` (default) or `macos_say`; STT under `stt.model` |
+
+Comments in `config.yaml` explain most design decisions — treat them as docs.
+
+---
+
+## Layout
+
+```
+core/                 FastAPI backend (this is the brain)
+voice-app/            Electron front-end
+  electron/             main process (hotkey, buddy, overlay, Core spawn)
+  renderer/             React UI (buddy, overlay, settings, skills, agents)
+config.yaml           vault, models, triggers, ports — single source of truth
+scripts/
+  claw.sh               start Core + supermemory
+  talk.sh / wake.sh     hold-to-talk / always-on wake word
+  test.sh               pytest wrapper (make test)
+  build-core.sh         PyInstaller → core-dist/
+docs/TASKS.md         milestone tracker (M0–M8)
+docs/REVAMP.md        phased revamp plan
+tests/                ~180 offline pytest tests (make test)
+RETIRED/              frozen old job-radar scanner
+```
+
+---
+
+## Develop & verify
 
 ```bash
-# text path
-curl -s localhost:8848/ask -H 'content-type: application/json' \
-  -d '{"text":"research the latest Solana news and save it"}'
-
-# voice path (front-end posts a clip)
-curl -s localhost:8848/listen -F audio=@clip.wav
+make install-dev          # pytest + fixtures
+make test                 # default suite — fast, offline, ZERO claude CLI calls
+make test-live            # burns subscription quota — only when you mean it
+make typecheck && make build   # voice-app
+make check                # what CI runs (.github/workflows/ci.yml)
 ```
 
-A research request lands as a linked markdown note under `~/Documents/Winterfell/claw/`.
+A test run must cost **zero tokens**. `tests/conftest.py` installs autouse guards
+that raise if anything tries the network or the real `claude` CLI. `@pytest.mark.live`
+is deselected by default. `HOME` is rehomed to a temp dir so tests never touch
+your real vault or `~/.claw/`.
 
-## Config
+Manual smoke after Core is up:
 
-- **Vault**: `vault_path` in `config.yaml` (default `~/Documents/Winterfell`).
-- **Provider keys**: read from the environment or `.env` in this directory
-  (`core/creds.py`) — `OPENROUTER_API_KEY`, `NOVITA_API_KEY`, … per the `llm_chain`
-  in `config.yaml`, plus `BRAVE_API_KEY` for research. Any one live key in the chain
-  is enough; `prefer_claude_cli: true` runs keyless on the local Claude subscription.
-- **CLI model**: `cli_model` (default `sonnet`) pins the model tier for every
-  `claude` CLI call, so voice replies never ride the CLI's default. When the
-  subscription hits its usage limit, Claw degrades down the provider chain and —
-  only if everything is dry — speaks one honest "out of Claude quota" sentence
-  instead of reading the limit notice aloud.
-- **Voice (TTS)**: `tts.engine` — `kokoro` (default) or `macos_say`.
-  `kokoro` is [kokoro-mlx](https://pypi.org/project/kokoro-mlx/): a real neural
-  voice (Kokoro-82M) running locally on the Apple GPU — keyless, offline after the
-  first model pull, and the reason Claw no longer sounds robotic. Tune it with
-  `tts.kokoro_voice` (default `af_heart`; `af_*`/`am_*` US, `bf_*`/`bm_*` UK) and
-  `tts.kokoro_speed`.
-  `tts.voice` / `tts.rate` now configure the **`say` fallback**, used when
-  `engine: macos_say` or whenever kokoro can't load or synthesize (Claw never goes
-  mute). The stock `say` voices are the old formant synth — install a premium voice
-  (System Settings → Accessibility → Spoken Content → Manage Voices) and name it in
-  `tts.voice` to make that fallback bearable. STT model under `stt.model`.
-- **Speech is streamed.** Claw speaks each sentence the moment the model finishes
-  writing it, so it starts talking *while* it is still generating instead of
-  reciting the whole reply at the end. Synthesis runs a sentence ahead of playback
-  through one persistent audio stream, so the sentences play back-to-back with no
-  gaps — and barge-in (talking over Claw) still cuts it off instantly.
+```bash
+curl -s localhost:8848/ask -H 'content-type: application/json' \
+  -d '{"text":"research the latest on MLX and save it"}'
+```
 
-## Packaging (single `.app`)
+---
 
-Packaged installs use `~/.claw/config.yaml` (seeded on first run) and ship Claw Core
-inside the app bundle:
+## Packaging
 
 ```bash
 ./scripts/build-core.sh              # PyInstaller → core-dist/ (~427MB)
 cd voice-app && npm run build && npx electron-builder --mac dir
-./scripts/test-packaged-app.sh       # boot bundled core from Claw.app
+./scripts/test-packaged-app.sh       # boot bundled Core from Claw.app
 ```
 
-See `SETUP.md` for codesign/notarize env vars when you have an Apple Developer account.
+Codesign / notarize env vars → **[SETUP.md](SETUP.md)**.
+
+---
 
 ## Roadmap
 
-The full milestone task list lives in `docs/TASKS.md` (Clicky-class cursor buddy:
-persistent animated companion, always-on voice, tutor overlays, background agents,
-supermemory-backed recall).
+Milestone history: **[docs/TASKS.md](docs/TASKS.md)**.  
+Active revamp (buddy polish, rolling screen context, auto-start, …):
+**[docs/REVAMP.md](docs/REVAMP.md)**.
+
+Agent conventions for contributors and coding agents: **[AGENTS.md](AGENTS.md)**.

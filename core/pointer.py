@@ -21,11 +21,13 @@ helper clicks there, the Electron overlay draws there.
 Used for: "point to / show me where / click / press the X button / type … here".
 """
 import difflib
+import functools
 import pathlib
 import re
 import struct
 import subprocess
 import tempfile
+import time
 
 from . import config, fast, screen
 
@@ -247,6 +249,143 @@ def locate(query, image_path=None):
 
 def _run(*cmd):
     return subprocess.run([str(_BIN), *map(str, cmd)], capture_output=True, text=True, timeout=10)
+
+
+# ── typing a SECRET (core/autofill.py) ────────────────────────────────────────
+#
+# `_run("type", text)` hands the text to the mouse-controller helper as an ARGV
+# ARGUMENT. Argv is world-readable: while that process lives, any other process on
+# the machine can read the string straight out of `ps aux`. For "hello" that's
+# nothing. For a PAN, a passport number or a bank account it is exactly the leak
+# the whole placeholder design exists to prevent — the value would survive the
+# model only to be published to the process table on its last hop.
+#
+# So Claw types secrets ITSELF: CGEvent keyboard events posted from this process,
+# via the same Accessibility grant screen.py already uses. The value goes
+# profile.yaml -> memory -> keystroke and touches nothing else. No argv, no
+# clipboard (a clipboard manager would archive it), no subprocess, no temp file.
+#
+# Non-sensitive text may fall back to the helper if pyobjc is missing. A SENSITIVE
+# value never falls back — it fails honestly instead. Losing a fill is recoverable;
+# leaking a national ID is not.
+
+_KEY_A = 0x00
+_KEY_DELETE = 0x33
+_KEY_TAB = 0x30
+
+
+@functools.lru_cache(maxsize=1)
+def _quartz():
+    try:
+        import Quartz
+        return Quartz
+    except Exception:
+        return None
+
+
+def _post(event):
+    Q = _quartz()
+    Q.CGEventPost(Q.kCGSessionEventTap, event)
+
+
+def _type_in_process(text, per_char_delay=0.004):
+    """
+    Type `text` by posting unicode CGEvents from THIS process. True on success,
+    False when pyobjc/Quartz isn't available. Raises nothing on a normal path.
+
+    One event pair per character (keyboardSetUnicodeString with virtualKey 0) —
+    the same trick mouse-controller.swift uses, minus the argv.
+    """
+    Q = _quartz()
+    if Q is None:
+        return False
+    src = Q.CGEventSourceCreate(Q.kCGEventSourceStateCombinedSessionState)
+    for ch in str(text):
+        down = Q.CGEventCreateKeyboardEvent(src, 0, True)
+        up = Q.CGEventCreateKeyboardEvent(src, 0, False)
+        if down is None or up is None:
+            return False
+        # ZERO THE MODIFIERS — and this is not paranoia, it's a bug we hit.
+        # A new CGEvent inherits the event source's CURRENT modifier state, so the
+        # ⌘ from clear_focused()'s ⌘A was still set on every character that
+        # followed: "ada@example.com" arrived as ⌘a, ⌘d, ⌘a… — a burst of menu
+        # shortcuts, and an empty field. The read-back caught it (it reported
+        # DIFFERS rather than success), which is exactly why the read-back exists.
+        Q.CGEventSetFlags(down, 0)
+        Q.CGEventSetFlags(up, 0)
+        Q.CGEventKeyboardSetUnicodeString(down, len(ch), ch)
+        Q.CGEventKeyboardSetUnicodeString(up, len(ch), ch)
+        _post(down)
+        _post(up)
+        time.sleep(per_char_delay)
+    return True
+
+
+def _tap_key(keycode, command=False):
+    """One keystroke, with ⌘ either held or explicitly NOT held (see above — an
+    inherited stray modifier is how this silently turns typing into shortcuts)."""
+    Q = _quartz()
+    if Q is None:
+        return False
+    src = Q.CGEventSourceCreate(Q.kCGEventSourceStateCombinedSessionState)
+    flags = Q.kCGEventFlagMaskCommand if command else 0
+    for is_down in (True, False):
+        e = Q.CGEventCreateKeyboardEvent(src, keycode, is_down)
+        if e is None:
+            return False
+        Q.CGEventSetFlags(e, flags)
+        _post(e)
+        time.sleep(0.01)
+    return True
+
+
+def clear_focused():
+    """⌘A then Delete — empty the focused field before typing, so a fill never
+    APPENDS to whatever was already sitting in the box."""
+    if not _tap_key(_KEY_A, command=True):
+        return False
+    time.sleep(0.02)
+    return _tap_key(_KEY_DELETE)
+
+
+def delete_selection():
+    """One Delete — removes the SELECTED text and nothing else.
+
+    Used to kill a browser's inline autocomplete: Safari answers a typed value by
+    appending its own completion as a *selected* suffix, so the field ends up
+    holding "+91 90000 11111ai" when Claw typed "+91 90000 11111". Deleting the
+    selection removes exactly the suffix the browser added. autofill.py only ever
+    fires this when the read-back proves the field starts with what we typed and
+    grew — and it re-reads afterwards to confirm."""
+    return _tap_key(_KEY_DELETE)
+
+
+def type_value(text, sensitive=False):
+    """
+    Type `text` into whatever is focused.
+
+    sensitive=True  -> in-process CGEvents ONLY. If that path is unavailable we
+                       return False and type NOTHING; we do not quietly downgrade
+                       to the argv helper. (A refusal is recoverable. `ps aux`
+                       is not.)
+    sensitive=False -> same path, with the helper as a fallback.
+    """
+    if _type_in_process(text):
+        return True
+    if sensitive:
+        return False        # never let a secret reach argv
+    try:
+        return _run("type", text).returncode == 0
+    except Exception:
+        return False
+
+
+def click_point(x, y):
+    """Click a screen point. Coordinates are not secret — the helper is fine here."""
+    try:
+        return _run("click", int(x), int(y)).returncode == 0
+    except Exception:
+        return False
 
 
 def point_to(instruction, image_path=None, click=False, double=False, type_text=None):

@@ -1,10 +1,75 @@
+# --- secrets ---
 .env
-runs/
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+
+# --- Python ---
 .venv/
+venv/
 __pycache__/
-*.pyc
-.DS_Store
-node_modules/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# --- Claw runtime / local data ---
 .supermemory/
+*.log
+
+# --- packaging / builds ---
 core-dist/
+build/
 build/pyinstaller/
+runs/
+voice-app/dist/
+voice-app/out/
+voice-app/release/
+voice-app/resources/bin/
+voice-app/resources/lib/
+voice-app/.whisper-build/
+voice-app/resources/faster-whisper/venv/
+*.dmg
+*.exe
+*.AppImage
+
+# --- Node / Electron ---
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- OS / IDE ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# --- audio / capture artifacts ---
+*.webm
+*.wav
+*.aiff
+
+# --- frozen old job-radar (local only; never push) ---
+RETIRED/
+
+# --- personal / one-off junk (keep off GitHub) ---
+CANDIDATE_PROFILE.md
+CV_*.pdf
+.cv_*.html
+solution.js
+voice-app/resources/*JD*.pdf
+voice-app/resources/Almatar*

@@ -1,0 +1,280 @@
+"""
+Structured logging for Claw Core — the replacement for ad-hoc `print(f"[claw] ...")`.
+
+WHY THIS EXISTS
+---------------
+The core is ~56 `print()` calls deep. Prints have no level (you cannot turn the
+noise down), no timestamps, no module attribution, and no way to be machine-read.
+Worse, a print will happily put a secret on stdout, and stdout on a packaged build
+goes wherever the launcher points it.
+
+WHAT IT GUARANTEES
+------------------
+1. THE `[claw]` PREFIX IS PRESERVED. Every line still starts with `[claw] ` — the
+   user greps for that, and packaging/log-tailing scripts key on it. Nothing that
+   worked before breaks.
+2. LEVELS. `log_level` in config.yaml, overridden by the `CLAW_LOG_LEVEL` env var.
+3. SECRETS ARE NEVER LOGGED. Every record is run through a redacting filter before
+   it is formatted — so redaction cannot be forgotten at a call site, which is the
+   only kind of redaction that actually holds. It covers:
+     * API keys and tokens by SHAPE (sk-…, sk-ant-…, Bearer …, ghp_…, AKIA…, JWTs)
+     * anything under a sensitive KEY NAME (api_key, token, secret, password, …)
+     * the structured profile store's fields — PAN, Aadhaar, DOB, bank account,
+       IFSC, passport, card numbers. A leak there is a REAL one, so these are
+       redacted by key name AND by shape, and `mask()` is provided for the cases
+       where a call site holds the raw value.
+   `.env` is never read or dumped here, and os.environ is never logged wholesale.
+
+USAGE
+-----
+    from .log import get_logger
+    log = get_logger(__name__)
+
+    log.info("skills: %d active of %d", n_active, n_total)   # -> [claw] skills: 3 active of 5
+    log.warning("skills unavailable (continuing without): %s", e)
+    log.exception("job %s failed", job_id)                   # includes the traceback
+
+Set CLAW_LOG_JSON=1 to emit one JSON object per line instead (for log shipping).
+Lazy-format with %s args rather than f-strings: an f-string is evaluated even when
+the level is off, and it also bypasses nothing — the filter still catches it, but
+the interpolation cost is paid for nothing.
+"""
+import json
+import logging
+import os
+import re
+import sys
+
+_PREFIX = "[claw] "
+_CONFIGURED = False
+
+# --------------------------------------------------------------------------
+# Redaction.
+#
+# Two independent nets, because either alone is not enough:
+#   * BY SHAPE  — catches a key that was pasted into a message with no key name
+#                 around it ("auth failed for sk-ant-api03-XXXX").
+#   * BY KEY NAME — catches a value with no recognizable shape ("dob: 1991-04-02",
+#                 "account_number: 50100123456789"). A DOB looks exactly like any
+#                 other date, so ONLY the key name can save it — which is why the
+#                 profile fields must never be logged bare, and why mask() exists.
+# --------------------------------------------------------------------------
+REDACTED = "[REDACTED]"
+
+# Field names whose VALUE is always sensitive. The profile-store fields (PAN, DOB,
+# bank, …) are in here deliberately: another agent owns that store, and a leak from
+# it is a real one.
+SENSITIVE_KEYS = (
+    # credentials
+    "api_key", "apikey", "api-key", "token", "access_token", "refresh_token",
+    "secret", "client_secret", "password", "passwd", "pwd", "authorization",
+    "auth", "bearer", "session_key", "private_key", "credential", "credentials",
+    # the structured profile store — identity + financial
+    "pan", "pan_number", "aadhaar", "aadhar", "ssn", "nin",
+    "dob", "date_of_birth", "birth_date", "birthdate",
+    "passport", "passport_number", "licence", "license_number",
+    "bank", "bank_account", "account_number", "acct", "iban", "ifsc", "swift",
+    "sort_code", "routing_number", "upi", "upi_id",
+    "card", "card_number", "cvv", "cvc", "pin", "expiry",
+    "salary", "compensation",
+)
+
+_KEY_ALT = "|".join(sorted((re.escape(k) for k in SENSITIVE_KEYS), key=len, reverse=True))
+
+# key: value / key = value / "key": "value"  (JSON, YAML, repr, f-string — all of them)
+_KV_RE = re.compile(
+    rf"""(?ix)
+    (["']?\b(?:{_KEY_ALT})\b["']?)      # 1: the key, maybe quoted
+    (\s*[:=]\s*)                        # 2: the separator
+    (["']?)                             # 3: an opening quote, maybe
+    ([^\s,;}}\)\]"']+)                  # 4: the value  <- redacted
+    """
+)
+
+# Values that are recognizably secret on their own.
+_SHAPE_RES = (
+    re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}", re.I),          # Anthropic
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}", re.I),             # OpenAI-style
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{16,}"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"),            # Slack
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                       # AWS key id
+    re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}"),                  # Google
+    re.compile(r"\bey[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+"),  # JWT
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{8,}"),         # Authorization header
+    re.compile(r"\b[A-Z]{5}[0-9]{4}[A-Z]\b"),                  # Indian PAN
+    re.compile(r"\b\d{4}[ -]?\d{4}[ -]?\d{4}(?:[ -]?\d{4})?\b"),  # Aadhaar / card / acct
+)
+
+
+def redact(text):
+    """Scrub secrets out of a string. Idempotent; never raises."""
+    try:
+        s = str(text)
+    except Exception:
+        return REDACTED
+    s = _KV_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", s)
+    for rx in _SHAPE_RES:
+        s = rx.sub(REDACTED, s)
+    return s
+
+
+def mask(value, keep=0):
+    """
+    Explicitly mask a value a call site is holding (a token, a PAN, an account no).
+
+    Use this instead of trusting the filter when you KNOW the value is a secret —
+    the filter is the safety net, not the plan.
+        log.info("using key %s", mask(key, keep=4))   ->  [claw] using key ****3f9a
+    """
+    if value is None:
+        return REDACTED
+    s = str(value)
+    if keep <= 0 or len(s) <= keep:
+        return REDACTED
+    return "*" * max(4, len(s) - keep) + s[-keep:]
+
+
+def safe(obj):
+    """
+    Redact a dict/list for logging — by KEY NAME, recursively. This is what to use
+    for anything that came out of the profile store or a config blob.
+        log.debug("profile: %s", safe(profile))
+    """
+    lowered = {k.lower() for k in SENSITIVE_KEYS}
+    if isinstance(obj, dict):
+        return {
+            k: (REDACTED if str(k).lower().replace("-", "_") in lowered else safe(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(safe(v) for v in obj)
+    if isinstance(obj, str):
+        return redact(obj)
+    return obj
+
+
+class RedactingFilter(logging.Filter):
+    """
+    First of two nets. Runs on EVERY record, BEFORE %-interpolation, so it catches
+    secrets that are already recognizable in the format string or in a single
+    argument (including dict args, which are redacted by key name via safe()).
+
+    It CANNOT catch a secret that only becomes recognizable once the args are
+    interpolated into the message — `("%s: %s", "dob", "1991-04-02")` — because at
+    filter time there is no `dob: …` pair anywhere yet. ClawFormatter closes that
+    hole by redacting the composed line. Keep both: this one protects any handler
+    someone attaches later, the formatter guarantees the line we actually print.
+    """
+
+    def filter(self, record):
+        try:
+            record.msg = redact(record.msg)
+            if record.args:
+                if isinstance(record.args, dict):
+                    record.args = {k: redact(v) for k, v in safe(record.args).items()}
+                else:
+                    record.args = tuple(redact(a) if isinstance(a, str) else a
+                                        for a in safe(record.args))
+        except Exception:
+            record.msg, record.args = REDACTED, ()   # fail CLOSED: never leak
+        return True
+
+
+# --------------------------------------------------------------------------
+# Formatters
+# --------------------------------------------------------------------------
+class ClawFormatter(logging.Formatter):
+    """
+    Human-readable, and byte-compatible with what people already grep for:
+
+        [claw] skills: 3 active of 5
+        [claw] warning: skills unavailable (continuing without): bad yaml
+
+    INFO gets no level word (that's what the old prints looked like); anything
+    louder or quieter is labelled. The line ALWAYS starts with "[claw] ".
+
+    REDACTION HAPPENS HERE, on the COMPOSED message — and that placement is the
+    whole ballgame. `log.info("autofilling %s: %s", "dob", "1991-04-02")` has no
+    secret in the format string and no secret in either argument taken alone: the
+    `dob: 1991-04-02` pair only exists AFTER %-interpolation. A filter, which runs
+    before interpolation, cannot see it. So the last thing that touches the line
+    before it leaves the process is the thing that scrubs it.
+    """
+
+    def format(self, record):
+        msg = redact(record.getMessage())
+        if msg.startswith(_PREFIX):          # a migrated print that kept its prefix
+            msg = msg[len(_PREFIX):]
+        level = "" if record.levelno == logging.INFO else f"{record.levelname.lower()}: "
+        out = f"{_PREFIX}{level}{msg}"
+        if record.exc_info:
+            out += "\n" + redact(self.formatException(record.exc_info))
+        return out
+
+
+class JsonFormatter(logging.Formatter):
+    """One JSON object per line — CLAW_LOG_JSON=1. Still carries the [claw] tag."""
+
+    def format(self, record):
+        payload = {
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "tag": "claw",
+            "msg": redact(record.getMessage()),
+        }
+        if record.exc_info:
+            payload["exc"] = redact(self.formatException(record.exc_info))
+        return json.dumps(payload, default=str)
+
+
+# --------------------------------------------------------------------------
+# Wiring
+# --------------------------------------------------------------------------
+def _level():
+    """CLAW_LOG_LEVEL wins over config `log_level`; default INFO."""
+    raw = os.environ.get("CLAW_LOG_LEVEL")
+    if not raw:
+        try:
+            from . import config
+            raw = config.get("log_level")
+        except Exception:
+            raw = None
+    name = str(raw or "INFO").upper()
+    return getattr(logging, name, logging.INFO) if name.isalpha() else logging.INFO
+
+
+def configure(force=False):
+    """Idempotent. Attaches ONE handler to the `claw` logger; never touches root."""
+    global _CONFIGURED
+    if _CONFIGURED and not force:
+        return logging.getLogger("claw")
+
+    logger = logging.getLogger("claw")
+    for h in list(logger.handlers):
+        logger.removeHandler(h)
+
+    handler = logging.StreamHandler(sys.stdout)   # stdout: same place prints went
+    handler.setFormatter(
+        JsonFormatter() if os.environ.get("CLAW_LOG_JSON") else ClawFormatter())
+    handler.addFilter(RedactingFilter())          # belt: on the handler
+    logger.addFilter(RedactingFilter())           # braces: on the logger
+    logger.addHandler(handler)
+    logger.setLevel(_level())
+    logger.propagate = False                      # no duplicate lines via root
+    _CONFIGURED = True
+    return logger
+
+
+def get_logger(name=None):
+    """
+    The one entry point.
+
+        from .log import get_logger
+        log = get_logger(__name__)      # -> logger "claw.router"
+    """
+    configure()
+    if not name or name in ("core", "claw"):
+        return logging.getLogger("claw")
+    short = name.split(".")[-1]                   # "core.router" -> "router"
+    return logging.getLogger(f"claw.{short}")

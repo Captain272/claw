@@ -1,6 +1,6 @@
-# unmute Design System
+# claw Design System
 
-The visual language for every surface in unmute. This document is the single source of truth for how things should look, feel, and move. Every new feature, every UI change, every animation should reference this file.
+The visual language for every surface in claw. This document is the single source of truth for how things should look, feel, and move. Every new feature, every UI change, every animation should reference this file.
 
 ---
 
@@ -8,7 +8,7 @@ The visual language for every surface in unmute. This document is the single sou
 
 **Invisible until needed. Unmistakable when present.**
 
-unmute is a power tool, not a destination app. The UI should disappear into the user's workflow 99% of the time. But in that 1% when it appears -- during recording, processing, or chatting -- it should feel alive, intentional, and instantly recognizable.
+claw is a power tool, not a destination app. The UI should disappear into the user's workflow 99% of the time. But in that 1% when it appears -- during recording, processing, or chatting -- it should feel alive, intentional, and instantly recognizable.
 
 If someone across a cafe glances at your screen, they should think: "that looks like something."
 
@@ -16,13 +16,13 @@ If someone across a cafe glances at your screen, they should think: "that looks 
 
 1. **Ambient presence** -- Small footprint, never intrusive, never steals attention from the user's real work. Inspired by Wispr Flow's philosophy: "a small, persistent bar that signals availability without noise."
 2. **Alive, not static** -- Subtle motion tells the user the system is listening, thinking, or done. No dead screens. No spinners. Organic pulses, glows, and transitions.
-3. **One material, everywhere** -- Every unmute surface uses the same dark glass material. Consistency creates identity.
+3. **One material, everywhere** -- Every claw surface uses the same dark glass material. Consistency creates identity.
 
 ---
 
 ## The Material: Dark Glass
 
-Every unmute overlay is built from the same base material. The recording widget and Quick Chat panel differ in opacity — the widget is more opaque (it sits at the top of the screen briefly), the panel is hyper-transparent (it floats over the user's work for longer).
+Every claw overlay is built from the same base material. The recording widget and Quick Chat panel differ in opacity — the widget is more opaque (it sits at the top of the screen briefly), the panel is hyper-transparent (it floats over the user's work for longer).
 
 ### Widget material
 ```
@@ -46,7 +46,7 @@ Shadow:        0 16px 48px rgba(0, 0, 0, 0.30),
 
 The Quick Chat panel is translucent — some background content bleeds through the blur, giving it a glass quality, but opacity is high enough (72%) to ensure all text is clearly readable. The panel should feel like dark tinted glass, not a transparent sheet.
 
-**Why pure black?** Because unmute floats over the user's work. Pure black glass (not grey, not dark-blue) is the least disruptive — it recedes visually while remaining readable and gives the strongest contrast for white text.
+**Why pure black?** Because claw floats over the user's work. Pure black glass (not grey, not dark-blue) is the least disruptive — it recedes visually while remaining readable and gives the strongest contrast for white text.
 
 **Inner glow**: A faint `inset` box-shadow at `rgba(255, 255, 255, 0.05)` creates the glass edge effect.
 
@@ -58,9 +58,9 @@ The Quick Chat panel is translucent — some background content bleeds through t
 
 | Token | Value | Usage |
 |---|---|---|
-| `--unmute-accent` | `rgba(255, 255, 255, 0.88)` | Monochrome white. Active states, recording dot, glow |
-| `--unmute-accent-soft` | `rgba(255, 255, 255, 0.10)` | Accent backgrounds, hover states |
-| `--unmute-accent-glow` | `rgba(255, 255, 255, 0.20)` | Radiation glow during active/instruction states |
+| `--claw-accent` | `rgba(255, 255, 255, 0.88)` | Monochrome white. Active states, recording dot, glow |
+| `--claw-accent-soft` | `rgba(255, 255, 255, 0.10)` | Accent backgrounds, hover states |
+| `--claw-accent-glow` | `rgba(255, 255, 255, 0.20)` | Radiation glow during active/instruction states |
 
 > **Monochrome design.** No color accent in overlays. Widget and Quick Chat use only white, grey, and opacity variations. The only exceptions are semantic colors: green for success, amber for warnings, red for errors only.
 
@@ -68,29 +68,29 @@ The Quick Chat panel is translucent — some background content bleeds through t
 
 | Token | Value | Usage |
 |---|---|---|
-| `--unmute-surface` | `rgba(0, 0, 0, 0.82)` | Widget glass background (pure black, more opaque) |
-| `--unmute-surface-panel` | `rgba(0, 0, 0, 0.72)` | Quick Chat panel background (pure black, translucent glass) |
-| `--unmute-surface-raised` | `rgba(255, 255, 255, 0.05)` | Cards, bubbles, elevated elements |
-| `--unmute-surface-hover` | `rgba(255, 255, 255, 0.08)` | Hover state on raised surfaces |
-| `--unmute-border` | `rgba(255, 255, 255, 0.10)` | Subtle borders on glass |
-| `--unmute-border-focus` | `rgba(255, 255, 255, 0.25)` | Focus rings on inputs (white, not accent) |
+| `--claw-surface` | `rgba(0, 0, 0, 0.82)` | Widget glass background (pure black, more opaque) |
+| `--claw-surface-panel` | `rgba(0, 0, 0, 0.72)` | Quick Chat panel background (pure black, translucent glass) |
+| `--claw-surface-raised` | `rgba(255, 255, 255, 0.05)` | Cards, bubbles, elevated elements |
+| `--claw-surface-hover` | `rgba(255, 255, 255, 0.08)` | Hover state on raised surfaces |
+| `--claw-border` | `rgba(255, 255, 255, 0.10)` | Subtle borders on glass |
+| `--claw-border-focus` | `rgba(255, 255, 255, 0.25)` | Focus rings on inputs (white, not accent) |
 
 ### Text
 
 | Token | Value | Usage |
 |---|---|---|
-| `--unmute-text-primary` | `rgba(255, 255, 255, 1.0)` | Main text on dark surfaces — fully opaque for readability |
-| `--unmute-text-secondary` | `rgba(255, 255, 255, 0.65)` | Labels, timestamps, helper text |
-| `--unmute-text-muted` | `rgba(255, 255, 255, 0.38)` | Placeholders, hints, branding |
+| `--claw-text-primary` | `rgba(255, 255, 255, 1.0)` | Main text on dark surfaces — fully opaque for readability |
+| `--claw-text-secondary` | `rgba(255, 255, 255, 0.65)` | Labels, timestamps, helper text |
+| `--claw-text-muted` | `rgba(255, 255, 255, 0.38)` | Placeholders, hints, branding |
 
 ### Semantic
 
 | Token | Value | Usage |
 |---|---|---|
-| `--unmute-success` | `#00C896` | Done states, checkmarks |
-| `--unmute-error` | `#FF4444` | Error states only |
-| `--unmute-warning` | `#FFAA33` | Time warnings |
-| `--unmute-recording` | `rgba(255, 255, 255, 0.88)` | Recording dot (monochrome) |
+| `--claw-success` | `#00C896` | Done states, checkmarks |
+| `--claw-error` | `#FF4444` | Error states only |
+| `--claw-warning` | `#FFAA33` | Time warnings |
+| `--claw-recording` | `rgba(255, 255, 255, 0.88)` | Recording dot (monochrome) |
 
 ---
 
@@ -99,28 +99,28 @@ The Quick Chat panel is translucent — some background content bleeds through t
 Keep it simple. System fonts for performance and native feel.
 
 ```
---unmute-font-primary:  -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif
---unmute-font-mono:     'SF Mono', 'Menlo', 'Monaco', ui-monospace, monospace
---unmute-font-display:  -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif
+--claw-font-primary:  -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif
+--claw-font-mono:     'SF Mono', 'Menlo', 'Monaco', ui-monospace, monospace
+--claw-font-display:  -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif
 ```
 
 ### Scale
 
 | Token | Size | Weight | Usage |
 |---|---|---|---|
-| `--unmute-text-xs` | 10px | 400 | Badges, hints, branding |
-| `--unmute-text-sm` | 12px | 400-500 | Helper text, timestamps, tool badges |
-| `--unmute-text-base` | 13px | 400 | Body text, chat messages |
-| `--unmute-text-md` | 14px | 500-600 | Labels, mode indicators |
-| `--unmute-text-lg` | 16px | 600 | Section headers |
+| `--claw-text-xs` | 10px | 400 | Badges, hints, branding |
+| `--claw-text-sm` | 12px | 400-500 | Helper text, timestamps, tool badges |
+| `--claw-text-base` | 13px | 400 | Body text, chat messages |
+| `--claw-text-md` | 14px | 500-600 | Labels, mode indicators |
+| `--claw-text-lg` | 16px | 600 | Section headers |
 
-**Letter spacing**: `0.01em` on body text, `0.08-0.10em` on uppercase labels (like "unmute").
+**Letter spacing**: `0.01em` on body text, `0.08-0.10em` on uppercase labels (like "claw").
 
 ---
 
 ## Shape Language
 
-**Everything is rounded.** unmute never uses sharp corners on floating surfaces.
+**Everything is rounded.** claw never uses sharp corners on floating surfaces.
 
 | Element | Border Radius |
 |---|---|
@@ -133,20 +133,20 @@ Keep it simple. System fonts for performance and native feel.
 | Code blocks | `10px` |
 | Tooltips | `10px` |
 
-**The widget is a pill.** Not a rectangle with rounded corners — a true capsule shape (border-radius: 9999px). This is the most distinctive shape in unmute.
+**The widget is a pill.** Not a rectangle with rounded corners — a true capsule shape (border-radius: 9999px). This is the most distinctive shape in claw.
 
 **Quick Chat is a tall rounded rectangle.** Very rounded at 24px (slightly more than before) to match the softness of the hyper-transparent material. More rounded = lighter feel, which suits the transparency.
 
 ---
 
-## The unmute Dot
+## The claw Dot
 
-The white dot is unmute's brand mark. It appears:
+The white dot is claw's brand mark. It appears:
 
 - In the recording widget (left side, pulsing)
 - In the Quick Chat header (static when idle, pulsing when AI is processing)
 - In the system tray (with ring animation)
-- In the branding label ("unmute" text next to the dot)
+- In the branding label ("claw" text next to the dot)
 
 **Dot specifications:**
 - Size: 8px diameter (widget), 6px (Quick Chat header), 18px (tray)
@@ -179,7 +179,7 @@ No linear easing. No abrupt state changes. Everything breathes.
 
 ### Radiation / Glow Effect
 
-The signature unmute animation. A soft colored glow that pulses outward from the widget or panel edge.
+The signature claw animation. A soft colored glow that pulses outward from the widget or panel edge.
 
 **When it plays:**
 - Recording widget: constant gentle pulse while recording
@@ -249,7 +249,7 @@ box-shadow: 0 16px 48px rgba(0,0,0,0.30),
 
 - **Typing indicator dots**: 3 dots bouncing with 150ms stagger. Each dot: scale 0.6 → 1.0 → 0.6 over 1.2s.
 - **Streaming cursor**: A thin `|` that blinks at 530ms interval while tokens stream.
-- **Button hover**: 150ms background transition to `--unmute-surface-hover`.
+- **Button hover**: 150ms background transition to `--claw-surface-hover`.
 - **Button press**: `scale(0.96)` on active, 100ms.
 
 ---
@@ -263,7 +263,7 @@ box-shadow: 0 16px 48px rgba(0,0,0,0.30),
 ```
 
 A single horizontal row inside a pill-shaped container:
-1. **unmute dot** — pulsing white (both dictation and instruction modes)
+1. **claw dot** — pulsing white (both dictation and instruction modes)
 2. **Mode label** — "Dictating..." or "Listening..." in secondary text
 3. **Timer** — monospace, muted, right of label
 4. **Mini waveform** — compact, ~80px wide, 20px tall, shows audio levels
@@ -327,13 +327,13 @@ A single horizontal row inside a pill-shaped container:
 
 The Quick Chat panel uses translucent dark glass. Background content bleeds through subtly via the blur effect, creating a glass quality, but the opacity is high enough (72%) to ensure all text is prominently readable. The panel should feel like dark tinted glass — present enough to read comfortably, transparent enough to stay connected to the desktop.
 
-**Monochrome design** — no color accent in the panel. The unmute dot is white. Source links use muted white. Send button is white. Everything is white, muted, or transparent.
+**Monochrome design** — no color accent in the panel. The claw dot is white. Source links use muted white. Send button is white. Everything is white, muted, or transparent.
 
 ### Layout
 
 ```
 +---------------------------+
-| (dot) unmute         [✕]   |  ← Header (draggable, very light)
+| (dot) claw         [✕]   |  ← Header (draggable, very light)
 +---------------------------+
 |                           |
 |  [user bubble]            |  ← Messages area (scrollable)
@@ -366,8 +366,8 @@ border-bottom: 1px solid rgba(255, 255, 255, 0.07)
 padding:       12px 16px
 ```
 
-- unmute dot: 6px, white (`rgba(255,255,255,0.70)`), static unless AI is processing
-- "unmute" wordmark: 11px, weight 700, letter-spacing 0.10em, color `rgba(255,255,255,0.40)` — very muted
+- claw dot: 6px, white (`rgba(255,255,255,0.70)`), static unless AI is processing
+- "claw" wordmark: 11px, weight 700, letter-spacing 0.10em, color `rgba(255,255,255,0.40)` — very muted
 - Close button: 22px circle, `rgba(255,255,255,0.05)` background
 
 ### Chat Bubbles
@@ -400,7 +400,7 @@ The distinction between user and assistant bubbles is purely through opacity and
 When AI is thinking:
 - A soft white glow appears on the panel border (applied as box-shadow)
 - Typing dots animate inside an assistant-style bubble
-- The unmute dot pulses white
+- The claw dot pulses white
 - Once streaming begins, glow stops, typing dots disappear, streaming cursor appears
 
 ### Empty State
@@ -492,9 +492,9 @@ All icons are 13-16px, stroke color inherits from parent text color.
 
 ## Applying This System to Future Features
 
-When building any new unmute surface:
+When building any new claw surface:
 
-1. **Start with the glass material** — widget uses `--unmute-surface` (82% opacity), panel uses `--unmute-surface-panel` (72% opacity)
+1. **Start with the glass material** — widget uses `--claw-surface` (82% opacity), panel uses `--claw-surface-panel` (72% opacity)
 2. **Use the color tokens** — Never hardcode colors, always reference tokens
 3. **Round everything** — Minimum 10px radius on any container
 4. **Add radiation where appropriate** — Soft white glow for dictation, brighter white glow for instruction/processing
@@ -514,7 +514,7 @@ When building any new unmute surface:
 | Recording widget dot | White (`rgba(255,255,255,0.88)`) |
 | Recording widget waveform | White (varying opacity per mode) |
 | Recording widget glow | White glow (soft or bright) |
-| Quick Chat — unmute dot | White (`rgba(255,255,255,0.70)`) |
+| Quick Chat — claw dot | White (`rgba(255,255,255,0.70)`) |
 | Quick Chat — source links | Muted white (`rgba(255,255,255,0.60)`) |
 | Quick Chat — send button | White circle, dark icon |
 | Quick Chat — user bubble | White-tinted glass |
@@ -538,4 +538,4 @@ When building any new unmute surface:
 
 ---
 
-*This design system is a living document. Update it as unmute evolves.*
+*This design system is a living document. Update it as claw evolves.*

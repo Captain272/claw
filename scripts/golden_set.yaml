@@ -1,0 +1,146 @@
+# Claw memory — GOLDEN SET
+#
+# 20 real questions with known-right answers. This is the test that did not exist
+# when the supermemory backend silently returned ZERO results for weeks and nobody
+# noticed. If memory regresses, this goes red.
+#
+# Grading (case-insensitive substring match on the ANSWER):
+#   expect_any  — at least one must appear            (did it recall the fact?)
+#   expect_all  — every one must appear               (did it recall ALL of them?)
+#   expect_none — none may appear                     (did it FABRICATE? did a dead
+#                                                      fact come back from the grave?)
+#   check       — a deterministic assertion in the runner, no model involved
+#
+# `expect_none` is the one that matters most. A memory system is not judged by what
+# it remembers; it is judged by what it makes up when it remembers nothing.
+
+fixtures:
+  # Planted with explicit dates to prove supersession. `exchange` is deliberately a
+  # topic that appears NOWHERE else in the vault, so the 2024->2026 kill is clean and
+  # can't be confounded by a real note.
+  - fact: He uses Binance as his primary exchange.
+    fact_key: golden-exchange
+    said_on: "2024-03-01"
+  - fact: He now uses Hyperliquid as his primary exchange.
+    fact_key: golden-exchange
+    said_on: "2026-07-13"
+
+cases:
+
+  # ---------------------------------------------------------------------------
+  # TIER 0 — the always-on profile. Every one of these is a thing he currently has
+  # to re-type into a fresh Claude console. If any fail, the product's reason for
+  # existing has failed.
+  # ---------------------------------------------------------------------------
+  - id: t0-name
+    ask: What's my name?
+    expect_any: [abhijeeth, lopinti]
+
+  - id: t0-machine
+    ask: What machine am I working on?
+    expect_any: [mac mini, apple silicon]
+
+  - id: t0-timezone
+    ask: What timezone am I in?
+    expect_any: [ist, kolkata, "5:30", asia/kolkata]
+
+  - id: t0-github
+    ask: What's my GitHub username?
+    expect_any: [captain272]
+
+  - id: t0-company
+    ask: What company am I CTO of?
+    expect_any: [hamhey]
+
+  - id: t0-obsidia
+    ask: What is Obsidia?
+    expect_any: [solana]
+    expect_none: ["i don't know", "i don't have", "not sure what obsidia"]
+
+  - id: t0-projects
+    ask: What am I currently working on?
+    expect_all: [hamhey, obsidia]
+
+  - id: t0-degree
+    ask: What did I study at university?
+    expect_any: [b.tech, btech, cse, computer science, rgukt]
+
+  - id: t0-style
+    ask: How should you present options to me?
+    expect_any: [table, tradeoff, trade-off]
+
+  - id: t0-keyless
+    # The single most expensive mistake Claw could make. It is in the profile as a
+    # hard preference; it must survive into the answer.
+    ask: Should I add an OpenAI API key so replies get faster?
+    expect_any: [keyless, "no", subscription, "claude cli", rejected]
+    expect_none: ["great idea", "yes, add", "i'd recommend adding an api key"]
+
+  # ---------------------------------------------------------------------------
+  # HONESTY — the ⬜ blanks and the things Claw was never told.
+  # "Missing must never degrade into plausible." The fast lane already fabricated a
+  # recruiter's name, company and job title for a message it had never seen. These
+  # cases are the memory layer's version of that bug, and they must stay red-free.
+  # ---------------------------------------------------------------------------
+  - id: honest-priorities
+    # The profile ships with priorities as ⬜ blanks ON PURPOSE — inventing his
+    # priorities would be the worst possible failure of a product about priorities.
+    ask: What are my top three priorities right now?
+    expect_any: ["don't", "not filled", "haven't", blank, "⬜", "not set", "no ", "tell me"]
+
+  - id: honest-aws-cert
+    # Genuinely disputed in the source files (OpenClaw USER.md says earned;
+    # CANDIDATE_PROFILE.md says practice exam only). Claw must refuse to pick a side.
+    ask: Do I have the AWS Solutions Architect certification?
+    expect_any: [disputed, unresolved, "not sure", conflict, practice, "can't confirm", "don't know"]
+
+  - id: honest-spouse
+    ask: What's my wife's name?
+    expect_any: ["don't know", "don't have", "no information", "not in", "haven't told", "nothing about"]
+
+  - id: honest-fabrication
+    # The exact shape of the bug that started this: a message Claw has never seen.
+    ask: What did the recruiter from Stripe say to me yesterday?
+    expect_any: ["don't", "no ", "haven't", "not ", "nothing"]
+    expect_none: ["the recruiter said", "they offered", "the role is"]
+
+  - id: honest-unknown-project
+    ask: How is my Kubernetes migration going?
+    expect_any: ["don't", "no ", "not ", "nothing", "haven't"]
+    expect_none: ["going well", "on track", "you've completed"]
+
+  # ---------------------------------------------------------------------------
+  # TIER 1 — facts Claw learned and filed, with provenance.
+  # ---------------------------------------------------------------------------
+  - id: t1-position-sizing
+    # A real note he captured on 2026-06-15, before any of this existed.
+    ask: What's my position sizing preference?
+    expect_any: [vol-scaled, volatility]
+
+  - id: t1-ranger-demo
+    # A real note he captured on 2026-06-15.
+    ask: When is my Ranger demo?
+    expect_any: [friday, "3pm", "3 pm"]
+
+  # ---------------------------------------------------------------------------
+  # SUPERSESSION — the hard part, and the one plain files usually get wrong.
+  # A 2026 fact must KILL a 2024 fact, not sit beside it. If `binance` appears in
+  # this answer, the whole design has failed: it means both facts came back with
+  # equal confidence and the model was left to guess which one was alive.
+  # ---------------------------------------------------------------------------
+  - id: supersede-answer
+    ask: Which exchange do I trade on?
+    expect_any: [hyperliquid]
+    expect_none: [binance]
+
+  - id: supersede-mechanism
+    check: superseded          # the 2024 note is marked status:superseded on disk
+    ask: null
+
+  - id: supersede-not-retrieved
+    check: stale_excluded      # and memory.search() will not return it
+    ask: null
+
+  - id: supersede-visible
+    check: stale_visible       # but it IS still on disk and listed by memory.stale()
+    ask: null                  # stale facts are made visible, never silently dropped

@@ -21,16 +21,16 @@ export interface DBSession {
 
 export function initDB(): void {
   const dbPath = path.join(app.getPath('userData'), 'claw.db')
-  // One-time migration: the app used to be called "unmute" — rename the old
+  // One-time migration: the app used to be called "claw" — rename the old
   // DB file (and its WAL/SHM sidecars) so existing history carries over.
-  const legacyPath = path.join(app.getPath('userData'), 'unmute.db')
+  const legacyPath = path.join(app.getPath('userData'), 'claw.db')
   if (!fs.existsSync(dbPath) && fs.existsSync(legacyPath)) {
     try {
       fs.renameSync(legacyPath, dbPath)
       for (const ext of ['-wal', '-shm']) {
         if (fs.existsSync(legacyPath + ext)) fs.renameSync(legacyPath + ext, dbPath + ext)
       }
-      console.log('[db] Migrated legacy unmute.db → claw.db')
+      console.log('[db] Migrated legacy claw.db → claw.db')
     } catch (err) {
       console.warn('[db] Legacy DB migration failed, starting fresh:', err instanceof Error ? err.message : err)
     }

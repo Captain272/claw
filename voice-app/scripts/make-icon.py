@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build Claw's icon set from the brand logo.
 
-Claw shipped with `un` — the unmute-dictation logo it was refactored out of —
+Claw shipped with `un` — the claw-dictation logo it was refactored out of —
 in the Dock, the privacy list and the drag card. This turns the real logo into
 every icon macOS asks for.
 

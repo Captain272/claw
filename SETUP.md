@@ -16,7 +16,7 @@
 
 1. **Start the brain + core**
    ```bash
-   ./scripts/claw.sh        # starts OpenClaw gateway + Claw Core (loopback :8848)
+   ./scripts/claw.sh        # starts Claw Core (loopback :8848) + supermemory
    ```
    First boot warms the STT model (~22s) and the neural voice (~3s). Health:
    `curl localhost:8848/health`.
@@ -82,7 +82,7 @@ Config for packaged installs lives at `~/.claw/config.yaml` (seeded from the bun
 
 - "What's a good vol-scaled position size?" → quick spoken answer (fast lane)
 - "Research the latest Solana news and save it" → web research → note in Obsidian → spoken summary
-- "Claw agent, schedule a daily 9am market brief" → background OpenClaw job →
+- "Claw agent, schedule a daily 9am market brief" → background agent job →
   notification + spoken summary + vault note when done ("what are my agents doing?" for status)
 - "Teach me this Figma panel" → step-by-step plan + highlight on the first target
 - "Explain what's on my screen" → screenshot → vision answer (needs Screen Recording perm)

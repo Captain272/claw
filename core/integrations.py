@@ -9,22 +9,26 @@ say No (permanent) or Not now (snoozed N days + silent for the session).
 
 HONESTY (the whole point of this module)
 ----------------------------------------
-We do not fake connections. The only real way Claw's brain gains a new toolset is
-OpenClaw's MCP config — `openclaw mcp set <name> '<json>'`, which writes
-`mcp.servers.<name>` into ~/.openclaw/openclaw.json and is picked up by the agent
-lane (core/jobs.py -> core/openclaw.py -> `openclaw agent`). So "Yes" does exactly
-that, and only when it can honestly succeed:
+We do not fake connections. The real way Claw's brain gains a new toolset is an MCP
+server registered in ~/.claw/mcp.json — which core/brain.py hands straight to the
+Claude Agent SDK, in-process, on the next agent turn. So "Yes" does exactly that,
+and only when it can honestly succeed:
 
-  1. Already registered in OpenClaw?      -> status "connected" (read back from
-                                             OpenClaw's own config, not our word)
-  2. All prerequisites present?           -> register via `openclaw mcp set`, read
-     (launcher on PATH, OAuth files/tokens)  it back, then "connected"
+  1. Already in ~/.claw/mcp.json?         -> status "connected" (read back from the
+                                             file, not from our own say-so)
+  2. All prerequisites present?           -> write the server spec, read it back,
+     (launcher on PATH, OAuth files/tokens)  then "connected"
   3. Anything missing?                    -> status "needs_setup" + the exact list
                                              of what's missing and the command to
                                              run. NEVER "connected".
 
-status "connected" is re-verified against ~/.openclaw/openclaw.json on every read,
-so a server the user later removes downgrades itself instead of lying with a tick.
+status "connected" is re-verified against ~/.claw/mcp.json on every read, so a
+server the user later removes downgrades itself instead of lying with a tick.
+
+(This used to shell out to `openclaw mcp set`, which wrote ~/.openclaw/openclaw.json
+and needed the OpenClaw gateway alive to mean anything. Claw owns the file now —
+one config, no daemon, and registering a toolset can no longer be defeated by a
+wedged gateway.)
 
 State lives in ~/.claw/integrations.json. Registry defaults live here and can be
 overridden per-key from config (`integrations:`), because the right MCP server for
@@ -37,7 +41,6 @@ import os
 import pathlib
 import re
 import shutil
-import subprocess
 import threading
 import time
 
@@ -50,15 +53,15 @@ from . import config
 STATE_PATH = pathlib.Path(os.path.expanduser("~/.claw/integrations.json"))
 
 
-def openclaw_config_path():
+def mcp_config_path():
     """
-    OpenClaw's config file. OPENCLAW_CONFIG_PATH is what `openclaw --profile/--dev`
-    sets, so honoring it keeps us reading the SAME file `openclaw mcp set` writes —
-    otherwise a profile user would get a permanent, and false, "not connected".
+    Claw's MCP registry — the SAME file core/brain.py reads when it builds an agent
+    turn. One file, one owner: what this module writes is exactly what the agent gets
+    on its next run, with no daemon in between to be out of sync with.
     """
-    env = os.environ.get("OPENCLAW_CONFIG_PATH")
-    return pathlib.Path(os.path.expanduser(env)) if env \
-        else pathlib.Path(os.path.expanduser("~/.openclaw/openclaw.json"))
+    return pathlib.Path(
+        os.path.expanduser(str(config.get("mcp_config_path") or "~/.claw/mcp.json"))
+    )
 
 DAY = 86400.0
 
@@ -261,28 +264,58 @@ def _update(key, **fields):
         return rec
 
 
-# ── OpenClaw MCP — the one real connection mechanism ────────────────────────
+# ── MCP registry — the one real connection mechanism ────────────────────────
+#
+# ~/.claw/mcp.json, in the shape the Claude Agent SDK already expects:
+#     {"mcpServers": {"gmail": {"command": "npx", "args": [...], "env": {...}}}}
+# core/brain.py reads it on every agent turn. Registering a toolset is now a file
+# write — no CLI to shell out to, no gateway that has to be alive to agree with us.
 
-def _openclaw_servers():
-    """Names of MCP servers configured in OpenClaw (source of truth: its config)."""
+def _registered_servers():
+    """Names of MCP servers in Claw's registry (source of truth: the file itself)."""
     try:
-        data = json.loads(openclaw_config_path().read_text())
-        return set(((data.get("mcp") or {}).get("servers") or {}).keys())
+        data = json.loads(mcp_config_path().read_text())
+        servers = data.get("mcpServers") or data.get("servers") or {}
+        return set(servers.keys()) if isinstance(servers, dict) else set()
     except Exception:
         return set()
 
 
 def _mcp_set(name, spec):
-    """`openclaw mcp set` — really registers the toolset with the brain."""
-    if not shutil.which("openclaw"):
-        raise RuntimeError("the `openclaw` CLI isn't installed, so there's no brain "
-                           "to attach the toolset to")
-    proc = subprocess.run(
-        ["openclaw", "mcp", "set", name, json.dumps(spec)],
-        capture_output=True, text=True, timeout=30, env=os.environ.copy(),
-    )
-    if proc.returncode != 0:
-        raise RuntimeError((proc.stderr or proc.stdout or "openclaw mcp set failed").strip()[:300])
+    """
+    Register an MCP server for the agent lane. Read-modify-write, then an ATOMIC
+    replace: a half-written mcp.json would take out every other integration too.
+    """
+    path = mcp_config_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise RuntimeError(f"cannot create {path.parent}: {e}")
+
+    data = {}
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        # don't silently clobber a file we failed to parse — the user may have
+        # hand-edited it, and losing their servers is worse than refusing to add one
+        raise RuntimeError(f"{path} is not valid JSON ({e}) — fix or remove it first")
+    if not isinstance(data, dict):
+        raise RuntimeError(f"{path} is not a JSON object")
+
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+    servers[name] = spec
+    data["mcpServers"] = servers
+
+    try:
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(path)
+    except OSError as e:
+        raise RuntimeError(f"cannot write {path}: {e}")
 
 
 def check_requirements(entry):
@@ -312,15 +345,15 @@ def _effective(entry, rec, now=None):
     """
     The status we can HONESTLY report right now.
 
-    Re-derived from OpenClaw's config on every read: a "connected" tick whose MCP
+    Re-derived from ~/.claw/mcp.json on every read: a "connected" tick whose MCP
     server has since been removed downgrades to needs_setup instead of lying, and
-    an integration the user wired up by hand in OpenClaw shows as connected here
+    an integration the user wired up by hand in mcp.json shows as connected here
     without us having done anything.
     """
     now = now or time.time()
     status = rec.get("status", NEW)
     server = ((entry.get("mcp") or {}).get("server"))
-    registered = bool(server) and server in _openclaw_servers()
+    registered = bool(server) and server in _registered_servers()
 
     if registered:
         return CONNECTED
@@ -422,7 +455,7 @@ def relevant_for(text, session_id=None, mark=True):
 
 def connect(key):
     """
-    "Yes" — really attach the toolset to the OpenClaw brain, or say what's missing.
+    "Yes" — really register the toolset for the agent lane, or say what's missing.
 
     Returns the integration dict plus {ok, message, next_steps}. `ok` is False and
     status stays needs_setup unless the MCP server is genuinely registered.
@@ -440,11 +473,11 @@ def connect(key):
                            f"so I can't wire it up. I won't pretend otherwise.",
                 "next_steps": []}
 
-    # already registered (by us, earlier, or by the user in OpenClaw directly)
-    if server in _openclaw_servers():
+    # already registered (by us, earlier, or by the user editing mcp.json directly)
+    if server in _registered_servers():
         rec = _update(key, status=CONNECTED, connected_at=time.time(), mcp_server=server)
         return {**_public(entry, rec), "ok": True,
-                "message": f"{entry['name']} is already wired into the OpenClaw brain "
+                "message": f"{entry['name']} is already wired into Claw's agent "
                            f"as MCP server “{server}”.",
                 "next_steps": []}
 
@@ -467,18 +500,18 @@ def connect(key):
                 "message": f"Couldn't register {entry['name']} with the brain: {e}",
                 "next_steps": []}
 
-    # read back from OpenClaw's own config — our word for it isn't good enough
-    if server not in _openclaw_servers():
+    # read back from the file on disk — our word for it isn't good enough
+    if server not in _registered_servers():
         rec = _update(key, status=NEEDS_SETUP)
         return {**_public(entry, rec), "ok": False,
-                "message": f"OpenClaw accepted the {entry['name']} toolset but didn't "
+                "message": f"Claw wrote the {entry['name']} toolset but couldn't "
                            f"save it, so I'm not calling this connected.",
                 "next_steps": []}
 
     rec = _update(key, status=CONNECTED, connected_at=time.time(), mcp_server=server)
     steps = [mcp["note"]] if mcp.get("note") else []
     return {**_public(entry, rec), "ok": True,
-            "message": f"{entry['name']} is wired into the OpenClaw brain as MCP server "
+            "message": f"{entry['name']} is wired into Claw's agent as MCP server "
                        f"“{server}” — agent jobs can use it now.",
             "next_steps": steps}
 
@@ -549,7 +582,7 @@ def http_relevant(body: RelevantBody):
 
 @router.post("/{key}/connect")
 def http_connect(key: str):
-    """Yes — really register the toolset with OpenClaw, or report what's missing."""
+    """Yes — really register the toolset for the agent lane, or report what's missing."""
     result = connect(key)
     if result.get("error"):
         return JSONResponse(result, status_code=404)

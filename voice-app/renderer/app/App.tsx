@@ -29,10 +29,10 @@ export default function App() {
     // Migrate the pre-rebrand key once so existing users don't re-onboard.
     let onboardingDone = localStorage.getItem('claw_onboarding_complete')
     if (!onboardingDone) {
-      const legacy = localStorage.getItem('unmute_onboarding_complete')
+      const legacy = localStorage.getItem('claw_onboarding_complete')
       if (legacy) {
         localStorage.setItem('claw_onboarding_complete', legacy)
-        localStorage.removeItem('unmute_onboarding_complete')
+        localStorage.removeItem('claw_onboarding_complete')
         onboardingDone = legacy
       }
     }

@@ -62,6 +62,13 @@ hiddenimports += ["fastapi", "python_multipart", "multipart", "yaml", "requests"
 # no window title, no URL, no elements, no boxes.
 hiddenimports += ["AppKit", "ApplicationServices", "Quartz", "Foundation", "objc"]
 
+# core/brain.py imports the Claude Agent SDK lazily (inside _sdk(), so a missing SDK
+# fails soft with a sentence instead of killing startup) — which also makes it
+# invisible to PyInstaller's static analysis. Without this the packaged Claw ships
+# with NO agent lane at all. mcp is the SDK's own transport dep, pulled the same way.
+hiddenimports += collect_submodules("claude_agent_sdk")
+hiddenimports += collect_submodules("mcp")
+
 a = Analysis(
     [os.path.join(repo, "core", "__main__.py")],
     pathex=[repo],

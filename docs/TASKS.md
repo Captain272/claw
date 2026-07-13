@@ -31,8 +31,8 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` todo
 - [x] Remove dead auth subsystem (auth:token IPC, deep link → `claw`, sign-out flow,
       isDevVerified gate, 5-min fetchServerConfig refresh loop)
 - [x] Strip vestigial provider unions (supabase/cloudflare/sarvam/cartesia/cerebras)
-- [x] unmute→Claw rebrand (strings, tray, protocol, onboarding key migrated,
-      claw.db rename migration; `.unmute-pill` CSS internals + docs/index.html left)
+- [x] claw→Claw rebrand (strings, tray, protocol, onboarding key migrated,
+      claw.db rename migration; `.claw-pill` CSS internals + docs/index.html left)
 - [x] Fix Onboarding contradiction (Groq key = optional cloud fallback, skippable)
 - [x] LICENSE owner → Hamhey
 - [x] Reconcile packaging into electron-builder.yml (entitlements, extraResources,
