@@ -36,6 +36,10 @@ jobs:
         # MLX/Apple-Silicon stack (mlx, parakeet-mlx, kokoro-mlx, pyobjc) — none of
         # which installs on a Linux runner, and none of which the offline suite
         # touches. The runtime deps the tests DO need are installed explicitly.
+        #
+        # numpy is NOT optional here even though no test uses it directly: core/tts.py
+        # does `import numpy as np` at module scope, and core/server.py imports tts —
+        # so without it the whole suite fails at COLLECTION, not at a test.
         run: |
           python -m pip install --upgrade pip
           python -m pip install \
@@ -44,6 +48,7 @@ jobs:
             python-multipart==0.0.32 \
             PyYAML==6.0.3 \
             requests==2.34.2 \
+            numpy==2.4.6 \
             pytest==8.4.2 \
             httpx==0.28.1
 

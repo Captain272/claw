@@ -49,7 +49,10 @@ const isProduction = app.isPackaged
 // with CSS, so we never resize the window (window resizes on macOS are steppy and
 // would fight the animation).
 const NOTCH_WIDTH = 560
-const NOTCH_HEIGHT = 150
+// Tall enough for a PROMPT card (title + body + value chips + actions), not just
+// the status pill. The canvas is transparent and click-through everywhere except
+// the island art itself, so the extra height costs nothing when nothing is asked.
+const NOTCH_HEIGHT = 260
 /** How far the island tucks UP under the menu bar / notch bottom edge. */
 const TUCK_PX = 4
 
@@ -207,6 +210,37 @@ export function sendNotchState(state: NotchState, text?: string): void {
   } catch { /* window torn down mid-send */ }
 }
 
+// ─── Prompts in the capsule ───
+//
+// An interrupt belongs where the user is already looking. The integration pitch
+// ("Connect Gmail to Claw") used to render INSIDE the Companion tab, so it only
+// existed if you happened to be on that tab — an alert you have to go and find
+// is not an alert. It lives in the island now, which is always on screen.
+//
+// The island reports its own rect on every resize and main hit-tests the cursor
+// against it, so a taller card becomes clickable for free — no new plumbing.
+
+let pending: string | null = null
+
+/** Show a question in the capsule. The answer comes back on 'notch:answer'. */
+export function askInNotch(prompt: { id: string }): void {
+  if (!notchWindow || notchWindow.isDestroyed()) return
+  pending = prompt.id
+  try {
+    notchWindow.webContents.send('notch:ask', prompt)
+  } catch { /* window torn down mid-send */ }
+}
+
+/** Withdraw a prompt (answered elsewhere, or no longer relevant). */
+export function dismissNotchPrompt(id: string): void {
+  if (pending && pending !== id) return
+  pending = null
+  if (!notchWindow || notchWindow.isDestroyed()) return
+  try {
+    notchWindow.webContents.send('notch:ask', null)
+  } catch { /* window torn down mid-send */ }
+}
+
 // ─── Hover / click (see the click-through note at the top) ───
 
 function setInteractive(next: boolean): void {
@@ -292,6 +326,24 @@ export function initNotch(): void {
 
   // Renderer mounted: hand it the state it missed while loading.
   ipcMain.on('notch:ready', () => sendNotchState(lastState, lastText))
+
+  // ─── Prompts ───
+  // Any window can ask a question in the capsule…
+  ipcMain.on('notch:ask', (_event, prompt: { id: string }) => {
+    if (prompt && prompt.id) askInNotch(prompt)
+  })
+  ipcMain.on('notch:dismiss', (_event, id: string) => dismissNotchPrompt(id))
+  // …and the answer is broadcast to EVERY window, so whoever asked hears it
+  // without the notch needing to know who that was.
+  ipcMain.on('notch:answer', (_event, payload: { id: string; action: string }) => {
+    if (!payload || !payload.id) return
+    pending = null
+    for (const win of BrowserWindow.getAllWindows()) {
+      try {
+        win.webContents.send('notch:answer', payload)
+      } catch { /* window torn down mid-send */ }
+    }
+  })
 
   // The island's own rect inside the window — the hover loop hit-tests against it,
   // so the transparent canvas around the art always stays click-through.

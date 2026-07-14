@@ -1,16 +1,25 @@
 # Claw — dev tasks.
 #
 #   make test         the default suite: fast, offline, ZERO `claude` CLI calls
+#   make smoke        drive the RUNNING app on :8848 (mostly free; needs it started)
 #   make test-live    the quota-burning tests. Deliberate, never in CI.
 #   make typecheck    both voice-app tsconfig projects
 #   make build        voice-app production build
 #   make check        what CI runs: test + typecheck + build
-.PHONY: test test-live typecheck build check install-dev clean
+.PHONY: test smoke test-live typecheck build check install-dev clean
 
 PY := .venv/bin/python
 
 test:
 	./scripts/test.sh
+
+# End-to-end against the app you already have running on :8848 (start it with
+# ./scripts/claw.sh). Skips cleanly if nothing is listening — it never starts a
+# second core on the port. Health/skills/agents/jobs/status cost ZERO tokens; the
+# one real /ask turn is cheap, and an out-of-quota reply PASSES (degrading honestly
+# is the contract).
+smoke:
+	$(PY) -m pytest tests/test_live.py -m live -k "not claude_cli_is_installed"
 
 # Calls the real `claude` CLI. BURNS SUBSCRIPTION QUOTA. Never wire this into CI.
 test-live:

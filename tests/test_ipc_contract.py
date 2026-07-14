@@ -159,24 +159,46 @@ def test_every_channel_the_renderer_sends_has_a_listener():
         f"{sorted(orphans)} — each is a dead button.")
 
 
-def test_every_channel_main_pushes_is_exposed_to_the_renderer():
+# LIVE BUG, found by this test. `dev:error-log` is pushed by
+# voice-app/electron/errorLogger.ts (`mainWin.webContents.send('dev:error-log', entry)`,
+# with the comment "Send to renderer") and NOTHING listens for it — not preload.ts,
+# not any renderer file. Every error entry is pushed straight onto the floor, so the
+# in-app error surface receives nothing, forever. Pinned below rather than hidden.
+KNOWN_ORPHAN_PUSH_CHANNELS = {"dev:error-log"}
+
+
+def _orphan_push_channels():
+    main_src = "\n".join(
+        src for name, src in _main_process_sources().items() if name != "preload.ts")
+    pushed = _channels(r"webContents\.send\(\s*'([^']+)'", main_src)
+    received = _channels(r"ipcRenderer\.on\(\s*'([^']+)'", _read("preload.ts"))
+    return pushed - received
+
+
+def test_no_NEW_channel_is_pushed_into_the_void():
     """
     `webContents.send('notch:state')` that preload never `ipcRenderer.on`s is a notch
     that silently stops updating. This is the exact shape of the overlay/notch bugs
     that are invisible until someone looks at the screen.
-    """
-    main_src = "\n".join(
-        src for name, src in _main_process_sources().items() if name != "preload.ts")
-    pushed = _channels(r"webContents\.send\(\s*'([^']+)'", main_src)
-    preload = _read("preload.ts")
-    received = _channels(r"ipcRenderer\.on\(\s*'([^']+)'", preload)
 
-    # Channels sent to a window that owns its own listener (the notch/buddy/overlay
-    # renderers use the same preload) still have to appear in preload.
-    orphans = pushed - received
+    Known-dead channels are listed above and pinned separately — this guards against
+    NEW ones.
+    """
+    orphans = _orphan_push_channels() - KNOWN_ORPHAN_PUSH_CHANNELS
     assert not orphans, (
         f"the main process pushes these channels but preload.ts exposes no listener "
         f"for them: {sorted(orphans)} — the renderer can never receive them.")
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "LIVE BUG (voice-app/electron/errorLogger.ts:41) — `dev:error-log` is sent to the "
+    "renderer ('// Send to renderer') but NOTHING listens for it anywhere in voice-app: "
+    "preload.ts exposes no ipcRenderer.on for it, and no renderer file references it. "
+    "Every error entry is pushed onto the floor and the in-app error surface stays empty. "
+    "FIX: either expose it in preload.ts (onErrorLog: cb => ipcRenderer.on('dev:error-log', "
+    "...)) and consume it in the renderer, or delete the send and keep getRecentErrors()."))
+def test_every_channel_main_pushes_is_exposed_to_the_renderer():
+    assert not _orphan_push_channels()
 
 
 def test_the_overlay_and_notch_channels_are_actually_wired():

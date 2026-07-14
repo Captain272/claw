@@ -31,6 +31,23 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 # (1) HOME must be fake BEFORE core.config computes anything. conftest is
 #     imported before any test module, so this runs before `import core.*`.
 # --------------------------------------------------------------------------
+REAL_HOME = pathlib.Path(os.environ.setdefault("PYTEST_REAL_HOME",
+                                               os.path.expanduser("~")))
+"""The user's ACTUAL home, captured before we rehome it.
+
+Only `live` tests may use this, and only to reach the real ~/.claw that the running
+packaged app is serving from. Everything else in the suite must go nowhere near it:
+the offline suite writes to the fake HOME below, and that is not negotiable.
+
+Stashed in the environment, and that is load-bearing rather than cosmetic. A test
+doing `from tests.conftest import REAL_HOME` imports this file a SECOND time under a
+different module name (`tests.conftest`, alongside pytest's own `conftest`), which
+RE-EXECUTES it — and by then HOME is already the fake one, so a plain
+`expanduser("~")` would quietly resolve to the temp dir. setdefault() makes the
+capture idempotent across that re-import. (CLAW_DIR below survives for the same
+reason: it is derived from PYTEST_CLAW_HOME, not from HOME.)
+"""
+
 _HOME = pathlib.Path(
     os.environ.get("PYTEST_CLAW_HOME")
     or __import__("tempfile").mkdtemp(prefix="claw-test-home-")

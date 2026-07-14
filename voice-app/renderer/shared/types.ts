@@ -166,6 +166,15 @@ export interface ElectronAPI {
     setRect: (rect: { x: number; y: number; w: number; h: number }) => void
     onHover: (callback: (hovering: boolean) => void) => void
     click: () => void
+    /** Ask something IN THE CAPSULE (integration pitch, confirmation, alert). */
+    ask: (prompt: NotchPrompt) => void
+    dismiss: (id: string) => void
+    /** Notch renderer: a prompt arrived / was withdrawn (null). */
+    onAsk: (callback: (prompt: NotchPrompt | null) => void) => void
+    /** Notch renderer: the user picked an action. */
+    answer: (id: string, action: string) => void
+    /** Whoever asked: the user's answer came back. */
+    onAnswer: (callback: (payload: { id: string; action: string }) => void) => void
   }
   // Presence surface (notch island / menu-bar pill / buddy-only) + puppy toggle
   setPresenceMode: (mode: PresenceMode) => void
@@ -273,6 +282,24 @@ export type NotchState = BuddyState
 export interface NotchStatePayload {
   state: NotchState
   text?: string
+}
+
+/**
+ * A question Claw asks IN THE CAPSULE rather than inside the app window.
+ *
+ * An interrupt belongs where the user's eyes already are — the notch, which is
+ * always on screen — not buried in a tab they'd have to go find. Same reason
+ * macOS puts alerts at the top of the display and not inside whatever app
+ * happened to raise them.
+ */
+export interface NotchPrompt {
+  id: string
+  title: string
+  body?: string
+  /** Value chips — what saying yes would unlock. Display only, not clickable. */
+  chips?: string[]
+  /** In order. The first is the affirmative; `quiet` renders as a muted link. */
+  actions: { id: string; label: string; kind?: 'primary' | 'secondary' | 'quiet' }[]
 }
 
 /**

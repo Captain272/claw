@@ -281,6 +281,24 @@ const electronAPI = {
     },
     click: () => {
       ipcRenderer.send('notch:click')
+    },
+    // Ask in the capsule instead of inside the app window — an alert you have to
+    // go and find isn't an alert. The answer is broadcast back to every window,
+    // so the asker hears it without the notch knowing who asked.
+    ask: (prompt: unknown) => {
+      ipcRenderer.send('notch:ask', prompt)
+    },
+    dismiss: (id: string) => {
+      ipcRenderer.send('notch:dismiss', id)
+    },
+    onAsk: (callback: (prompt: unknown) => void) => {
+      ipcRenderer.on('notch:ask', (_event, prompt) => callback(prompt))
+    },
+    answer: (id: string, action: string) => {
+      ipcRenderer.send('notch:answer', { id, action })
+    },
+    onAnswer: (callback: (payload: { id: string; action: string }) => void) => {
+      ipcRenderer.on('notch:answer', (_event, payload) => callback(payload))
     }
   },
 

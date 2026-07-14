@@ -281,6 +281,48 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     dismissPitch()
   }, [dismissPitch])
 
+  // ─── The pitch belongs in the CAPSULE, not in this tab ───
+  // It used to render inside the Companion, which meant it only existed if you
+  // happened to be looking at that tab — an alert you have to go and find is not
+  // an alert. The notch island is always on screen, so it goes there, and this
+  // window keeps the card only as the fallback when the island is switched off
+  // (Settings → presence: menu-bar pill / buddy-only).
+  const [notchIsLive, setNotchIsLive] = useState(false)
+
+  useEffect(() => {
+    window.electronAPI?.getPresenceMode?.()
+      .then((m: string) => setNotchIsLive(m === 'notch'))
+      .catch(() => { /* older main — fall back to the in-window card */ })
+  }, [])
+
+  useEffect(() => {
+    if (!notchIsLive || !pitch) return
+    window.electronAPI?.notch?.ask({
+      id: `integration:${pitch.key}`,
+      title: `Connect ${pitch.name} to Claw`,
+      body: pitch.pitch,
+      chips: pitch.chips,
+      actions: [
+        { id: 'yes', label: 'Yes', kind: 'primary' },
+        { id: 'snooze', label: 'Not now', kind: 'secondary' },
+        { id: 'decline', label: 'No', kind: 'quiet' },
+      ],
+    })
+  }, [notchIsLive, pitch])
+
+  useEffect(() => {
+    window.electronAPI?.notch?.onAnswer(({ id, action }) => {
+      if (!id.startsWith('integration:')) return
+      const key = id.slice('integration:'.length)
+      if (action === 'yes') {
+        acceptPitch(key)          // the RESULT still lands in-window: a connection
+        return                    // that half-worked needs room to say what's missing
+      }
+      refusePitch(key, action === 'decline' ? 'decline' : 'snooze')
+    })
+    return () => window.electronAPI?.removeAllListeners?.('notch:answer')
+  }, [acceptPitch, refusePitch])
+
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [turns, status, pitch, connectResult])
@@ -689,7 +731,12 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           )}
           {/* Integration pitch — offered in the flow of the conversation, right
               under the reply that made it relevant. Never on a timer, never twice. */}
-          {pitch && (
+          {/* The ASK lives in the notch capsule when the island is on — an alert
+              you have to open a tab to find isn't an alert. This in-window card
+              is the fallback (island switched off), and it ALSO comes back once
+              there's a RESULT: a connection that only half-worked has to explain
+              exactly what's still missing, and that doesn't fit in a capsule. */}
+          {pitch && (!notchIsLive || connectResult || connecting) && (
             <div className="flex justify-start">
               <IntegrationCard
                 integration={pitch}

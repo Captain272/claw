@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { NotchState } from '../shared/types'
+import type { NotchPrompt, NotchState } from '../shared/types'
 
 // Notch island renderer (window: electron/notch.ts, own HTML entry at /notch).
 //
@@ -39,6 +39,9 @@ export default function Notch() {
   const [state, setState] = useState<NotchState>('idle')
   const [offline, setOffline] = useState(false)
   const [hover, setHover] = useState(false)
+  // A question Claw is asking right here in the capsule (integration pitch,
+  // confirmation, alert) — see NotchPrompt. null when there's nothing to answer.
+  const [prompt, setPrompt] = useState<NotchPrompt | null>(null)
 
   const islandRef = useRef<HTMLDivElement>(null)
 
@@ -47,6 +50,7 @@ export default function Notch() {
 
     window.electronAPI?.notch?.onState(({ state: next }) => setState(next))
     window.electronAPI?.notch?.onHover((hovering) => setHover(hovering))
+    window.electronAPI?.notch?.onAsk((next) => setPrompt((next as NotchPrompt) ?? null))
     // Brain liveness is broadcast to ALL windows — no relay needed here.
     window.electronAPI?.onClawHealth?.((healthy) => setOffline(!healthy))
 
@@ -57,9 +61,16 @@ export default function Notch() {
       document.body.classList.remove('notch-body')
       window.electronAPI?.removeAllListeners?.('notch:state')
       window.electronAPI?.removeAllListeners?.('notch:hover')
+      window.electronAPI?.removeAllListeners?.('notch:ask')
       window.electronAPI?.removeAllListeners?.('claw:health')
     }
   }, [])
+
+  function answer(action: string) {
+    if (!prompt) return
+    window.electronAPI?.notch?.answer(prompt.id, action)
+    setPrompt(null)     // optimistic — main clears it too
+  }
 
   // Publish the island's rect so main can hit-test the cursor against it. The
   // island animates its width for ~340ms, so re-measure until it settles — a stale
@@ -82,6 +93,46 @@ export default function Notch() {
   // Offline overrides whatever the pipelines say — same rule the buddy uses.
   const visual: NotchState = offline ? 'error' : state
   const expanded = visual !== 'idle' || hover
+
+  // A pending question takes over the island. It is the whole point of the
+  // surface at that moment, and it must not be dismissable by a stray click —
+  // so the card swallows the click that would otherwise open the main window.
+  if (prompt) {
+    return (
+      <div className="notch-root">
+        <div
+          ref={islandRef}
+          className="notch-card"
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-label={prompt.title}
+        >
+          <p className="notch-card__title">{prompt.title}</p>
+          {prompt.body && <p className="notch-card__body">{prompt.body}</p>}
+
+          {prompt.chips && prompt.chips.length > 0 && (
+            <div className="notch-card__chips">
+              {prompt.chips.map((c) => (
+                <span key={c} className="notch-card__chip">{c}</span>
+              ))}
+            </div>
+          )}
+
+          <div className="notch-card__actions">
+            {prompt.actions.map((a) => (
+              <button
+                key={a.id}
+                onClick={() => answer(a.id)}
+                className={`notch-card__btn notch-card__btn--${a.kind || 'secondary'}`}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="notch-root">
