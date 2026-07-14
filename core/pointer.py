@@ -22,18 +22,63 @@ Used for: "point to / show me where / click / press the X button / type … here
 """
 import difflib
 import functools
+import os
 import pathlib
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
 from . import config, fast, screen
 
-# the compiled Swift helper that moves/clicks/types under accessibility perm
-_BIN = (pathlib.Path(__file__).resolve().parent.parent
-        / "voice-app" / "resources" / "bin" / "mouse-controller")
+# ── the compiled Swift helper that moves/clicks/types under Accessibility ─────
+#
+# It does NOT ship inside the core; it ships with the Electron app. So its path
+# cannot be derived from __file__ — that only works in a dev checkout.
+#
+#   dev        <repo>/core/pointer.py         -> <repo>/voice-app/resources/bin/…
+#   packaged   …/Resources/core-dist/claw-core/_internal/core/pointer.py
+#                                             -> …/Resources/bin/…
+#
+# The old code did `__file__.parent.parent / "voice-app" / …`, which in the
+# packaged app resolved INSIDE PyInstaller's _internal/ — a path that has never
+# existed. Every click, every point, every autofill keystroke failed with ENOENT
+# in the packaged build, while working perfectly in dev. Resolve it against the
+# real bundle instead, and check the candidates at CALL time (the app can be
+# moved, and tests fake HOME).
+
+def _bin_candidates():
+    # 1. explicit override — the Electron side may hand us the exact path
+    env = os.environ.get("CLAW_MOUSE_CONTROLLER")
+    if env:
+        yield pathlib.Path(env)
+
+    # 2. packaged: sys.executable is …/Resources/core-dist/claw-core/claw-core,
+    #    so Claw.app's Resources/ is three levels up. Walk up a few and look for
+    #    bin/mouse-controller rather than hard-coding the depth.
+    exe = pathlib.Path(sys.executable).resolve()
+    for parent in list(exe.parents)[:5]:
+        yield parent / "bin" / "mouse-controller"
+
+    # 3. dev checkout, next to this file
+    yield (pathlib.Path(__file__).resolve().parent.parent
+           / "voice-app" / "resources" / "bin" / "mouse-controller")
+
+
+def mouse_bin():
+    """The first mouse-controller that actually exists, or None.
+
+    None means Claw cannot click — the caller must SAY so, not pretend it did.
+    """
+    for p in _bin_candidates():
+        try:
+            if p.is_file():
+                return p
+        except OSError:
+            continue
+    return None
 
 _POINT_RE = re.compile(r"\[POINT:\s*(\d+)\s*,\s*(\d+)\s*:?\s*([^\]]*)\]")
 
@@ -51,7 +96,10 @@ def _png_size(path):
 def _screen_points():
     """Main display logical size in points (for scaling image px -> cursor points)."""
     try:
-        out = subprocess.run([str(_BIN), "screen"], capture_output=True, text=True, timeout=5)
+        b = mouse_bin()
+        if b is None:
+            return None
+        out = subprocess.run([str(b), "screen"], capture_output=True, text=True, timeout=5)
         w, h = out.stdout.split()
         return int(w), int(h)
     except Exception:
@@ -247,8 +295,22 @@ def locate(query, image_path=None):
     return hits[0]["x"], hits[0]["y"]
 
 
+class MouseControllerMissing(RuntimeError):
+    """The Swift helper isn't on disk, so Claw physically cannot click or type.
+
+    Raised — never swallowed — so the point lane says "I can't control the mouse"
+    instead of reporting a click it never made. Claiming an action you did not
+    take is the same lie as inventing a fact you never read.
+    """
+
+
 def _run(*cmd):
-    return subprocess.run([str(_BIN), *map(str, cmd)], capture_output=True, text=True, timeout=10)
+    b = mouse_bin()
+    if b is None:
+        raise MouseControllerMissing(
+            "mouse-controller not found — Claw can't move the cursor. "
+            "Tried: " + ", ".join(str(p) for p in _bin_candidates()))
+    return subprocess.run([str(b), *map(str, cmd)], capture_output=True, text=True, timeout=10)
 
 
 # ── typing a SECRET (core/autofill.py) ────────────────────────────────────────
