@@ -122,9 +122,15 @@ function restoreSettings(): void {
     keyboardManager.setActivationMode(settings.activationMode)
     console.log('[main] Restored activationMode from settings:', settings.activationMode)
   }
-  // Launch at login (macOS login item — default on for a menubar app)
+  // Launch at login (macOS login item — default on for a menubar app).
+  //
+  // PACKAGED ONLY. In dev the running binary is node_modules/.../Electron.app, so
+  // this registered a login item pointing at BARE ELECTRON — and every reboot
+  // launched it with no app to run, i.e. Electron's stock welcome screen, looking
+  // for all the world like Claw had crashed on boot. Never register a login item
+  // for a binary that isn't the real app.
   const launchAtLogin = settings.launchAtLogin !== false
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && app.isPackaged) {
     app.setLoginItemSettings({ openAtLogin: launchAtLogin, openAsHidden: true })
     console.log('[main] Restored launchAtLogin:', launchAtLogin)
   }
@@ -701,11 +707,14 @@ function setupIPC(): void {
     return loadSettings().activationMode || 'tap-toggle'
   })
 
-  // Launch at login (macOS login item)
+  // Launch at login (macOS login item). Packaged only — see the note in the
+  // settings restore above: registering this in dev points the login item at
+  // bare Electron, which greets you with the welcome screen on every reboot.
+  // The preference is still SAVED in dev, so it takes effect once packaged.
   ipcMain.on('settings:launch-at-login', (_event, enabled: boolean) => {
     console.log('[main] Launch at login changed to:', enabled)
     saveSetting('launchAtLogin', enabled)
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: true })
     }
   })
