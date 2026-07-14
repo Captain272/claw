@@ -29,7 +29,11 @@ def test_fast_lane_contract(fake_llm):
     r = router.answer("hello there", lane="fast")
     assert_contract(r)
     assert r["route"] == "fast"
-    assert r["answer"] == fake_llm.reply
+    # The SUMMARY: line is SCAFFOLDING — stripped from what the user sees, kept as
+    # what Claw says. This assertion used to be `r["answer"] == fake_llm.reply`,
+    # i.e. it pinned the leak in place as if it were the contract.
+    assert "SUMMARY" not in r["answer"]
+    assert r["answer"] == "An answer."
     assert r["speak"] == "An answer."          # the SUMMARY: line, not the body
 
 
@@ -314,3 +318,26 @@ class TestSplitSummary:
         body, speak = router._split_summary(text)
         assert speak == "One. Two."
         assert len(speak) < len(text)
+
+
+# ── REGRESSION: SUMMARY: shipped in the visible answer ───────────────────────
+# SUMMARY: is scaffolding — an instruction to the model so the SPOKEN reply can be
+# a one-liner while the written one stays whole. Every lane split it correctly for
+# `speak` and then handed back the UNSPLIT text as `answer`:
+#
+#     {"answer": full, "speak": _split_summary(full)[1]}
+#
+# so it shipped in every written reply, and on the streaming path Claw READ IT OUT
+# LOUD: "...clicking the capture button. SUMMARY: Clicking the capture button."
+# The user reported it three times.
+
+def test_the_visible_answer_never_carries_the_summary_scaffolding(fake_llm):
+    fake_llm.reply = "Here is the real answer.\n\nSUMMARY: The short version."
+    r = router.answer("what is a good position size")
+    assert_contract(r)
+    assert "SUMMARY" not in r["answer"], (
+        "SUMMARY: is scaffolding, not part of the answer — it must never be shown "
+        "to the user, and on the streaming path it gets SPOKEN")
+    assert r["answer"].strip() == "Here is the real answer."
+    # ...and the spoken line is still the one-liner the scaffolding exists to give us
+    assert r["speak"].strip() == "The short version."

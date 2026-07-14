@@ -384,7 +384,7 @@ def _fast_plain(query, history=None, save=None):
         return _quota_reply(e)
     except Exception:
         return _research(query, save, route_label="fast->research-fallback")
-    return {"route": "fast", "answer": full,
+    return {"route": "fast", "answer": _visible(full),
             "speak": _readback_speak(query, _split_summary(full)[1]),
             "note_path": None}
 
@@ -403,7 +403,7 @@ def _escalate(query, history=None, reason=None, save=None):
     except Exception:         # includes ClaudeQuotaError -> fall back, don't die
         return _fast_plain(query, history, save=save)
     body, speak = _split_summary(full)
-    return {"route": "fast->think", "answer": full,
+    return {"route": "fast->think", "answer": _visible(full),
             "speak": _readback_speak(query, speak), "note_path": None,
             "escalated": True, "escalate_ack": ack, "escalate_reason": reason}
 
@@ -435,7 +435,7 @@ def _escalate_stream(query, history=None, reason=None, save=None):
     if not full:              # think lane produced nothing -> fail soft
         yield ("final", _fast_plain(query, history, save=save))
         return
-    yield ("final", {"route": "fast->think", "answer": full,
+    yield ("final", {"route": "fast->think", "answer": _visible(full),
                      "speak": _readback_speak(query, _split_summary(full)[1]),
                      "note_path": None, "escalated": True, "escalate_ack": ack,
                      "escalate_reason": reason})
@@ -528,7 +528,7 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         reason = _escalation_reason(full)
         if reason is not None:        # the model said it can't do this blind
             return _escalate(query, history=history, reason=reason, save=save)
-    return {"route": "fast", "answer": full,
+    return {"route": "fast", "answer": _visible(full),
             "speak": _readback_speak(query, _split_summary(full)[1]),
             "note_path": None}
 
@@ -625,7 +625,7 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
         else:
             yield ("final", _research(query, save, route_label="fast->research-fallback"))
         return
-    yield ("final", {"route": resolved, "answer": full,
+    yield ("final", {"route": resolved, "answer": _visible(full),
                      "speak": _readback_speak(query, _split_summary(full)[1]),
                      "note_path": None})
 
@@ -678,7 +678,7 @@ def _screen(query, image_path=None):
     except Exception:
         return None
     _b, speak = _split_summary(full)
-    return {"route": "screen", "answer": full, "speak": speak, "note_path": None}
+    return {"route": "screen", "answer": _visible(full), "speak": speak, "note_path": None}
 
 
 def _with_targets(result, targets):
@@ -909,7 +909,7 @@ def _think(query, history=None, ack=True):
     body, speak = _split_summary(full)
     return {
         "route": "think",
-        "answer": full,
+        "answer": _visible(full),
         "speak": speak,
         "note_path": None,
         "think_ack": "Let me think about that.",
@@ -971,7 +971,7 @@ def _recall(query, history=None):
     except Exception:
         full = "I couldn't reach the model to read your notes just now."
     _b, speak = _split_summary(full)
-    return {"route": "recall", "answer": full, "speak": speak, "note_path": None,
+    return {"route": "recall", "answer": _visible(full), "speak": speak, "note_path": None,
             "sources": titles}
 
 
@@ -1002,7 +1002,23 @@ def _research(query, save, route_label="research"):
             tags=["research"], source="claw-research",
         )
         note_path = str(path)
-    return {"route": route_label, "answer": full, "speak": speak, "note_path": note_path}
+    return {"route": route_label, "answer": _visible(full), "speak": speak, "note_path": note_path}
+
+
+def _visible(text):
+    """The answer as the user should SEE it — with the SUMMARY: line removed.
+
+    SUMMARY: is scaffolding. We ask the model for it so the spoken reply can be a
+    one-liner while the written one stays complete; it is an instruction to the
+    model, not part of the answer.
+
+    Every lane split it correctly for `speak` and then handed back the UNSPLIT
+    text as `answer` — `{"answer": _visible(full), "speak": _split_summary(full)[1]}` — so
+    the scaffolding shipped in every written reply and, on the streaming path, got
+    read out loud: "…clicking the capture button. SUMMARY: Clicking the capture
+    button." The user reported it three times. One helper, one place to get it right.
+    """
+    return _split_summary(text)[0]
 
 
 def _split_summary(text):
