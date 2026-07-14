@@ -35,14 +35,14 @@ def assert_survived(result):
 # --------------------------------------------------------------------------
 def test_fast_lane_survives_a_dead_llm(fake_llm, monkeypatch):
     """Every provider is down. The fast lane degrades to research; research's own
-    last resort is the OpenClaw agent."""
-    from core import fast, openclaw
+    last resort is the background agent (core/brain.py)."""
+    from core import brain, fast
     monkeypatch.setattr(fast, "chat", lambda **k: (_ for _ in ()).throw(
         fast.AllProvidersFailed("every provider is down")))
     monkeypatch.setattr(fast, "research", lambda **k: (_ for _ in ()).throw(
         RuntimeError("research is down too")))
-    monkeypatch.setattr(openclaw, "agent_turn",
-                        lambda q, timeout=None: "I dug this up the slow way.")
+    monkeypatch.setattr(brain, "agent_turn",
+                        lambda q, **k: "I dug this up the slow way.")
     from core import memory
     monkeypatch.setattr(memory, "search", lambda *a, **k: [])
     monkeypatch.setattr(memory, "save_note", lambda **k: "/vault/n.md")
@@ -66,13 +66,13 @@ def test_fast_lane_survives_a_dead_llm(fake_llm, monkeypatch):
 # assistant, silence is the worst possible degradation, and it is the exact thing
 # the repo's #1 rule exists to prevent.
 #
-# The most likely trigger in the wild is the FIRST one: `openclaw.agent_turn` is
-# documented "Raises on failure" and shells out to an `openclaw` binary that is an
-# OPTIONAL dependency most machines do not have — so `subprocess.run` raises
-# FileNotFoundError. Any provider hiccup on such a machine ends in silence.
+# The most likely trigger in the wild is the FIRST one: `brain.agent_turn` is
+# documented "Raises on failure" — BrainUnavailable when the Claude Agent SDK or the
+# `claude` CLI login is missing, BrainError when the run itself fails. Any provider
+# hiccup on such a machine ends in silence.
 #
 # FIX (core/router.py):
-#   1. _research()   — wrap the `openclaw.agent_turn(...)` last resort in try/except
+#   1. _research()   — wrap the `brain.agent_turn(...)` last resort in try/except
 #                      and fall back to a spoken apology.
 #   2. _research()   — wrap the `memory.save_note(...)` call: a failed note write
 #                      must not destroy an answer that was already generated.
@@ -84,20 +84,20 @@ def test_fast_lane_survives_a_dead_llm(fake_llm, monkeypatch):
 # ==========================================================================
 
 @pytest.mark.xfail(strict=True, reason=(
-    "LIVE FAIL-SOFT GAP — core/router.py:_research() calls openclaw.agent_turn() as its "
-    "last resort INSIDE an `except` block, unprotected. agent_turn is documented "
-    "'Raises on failure' and runs `subprocess.run(['openclaw', ...])`, which raises "
-    "FileNotFoundError when OpenClaw isn't installed — i.e. on most machines. The "
-    "exception escapes router.answer(); the server catch-all returns speak='' and Claw "
-    "says NOTHING. FIX: wrap the agent_turn call and degrade to a spoken apology."))
+    "LIVE FAIL-SOFT GAP — core/router.py:_research() calls the agent lane as its last "
+    "resort INSIDE an `except` block, unprotected. agent_turn is documented 'Raises on "
+    "failure': BrainUnavailable when the Agent SDK or the `claude` CLI login is missing, "
+    "BrainError when the run fails. The exception escapes router.answer(); the server "
+    "catch-all returns speak='' and Claw says NOTHING. FIX: wrap the agent_turn call and "
+    "degrade to a spoken apology."))
 def test_every_single_layer_is_down(fake_llm, monkeypatch):
     """The true floor: chat, research AND the agent fallback all raise. This must
     still not propagate an exception into the voice turn."""
-    from core import fast, openclaw
+    from core import brain, fast
     boom = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
     monkeypatch.setattr(fast, "chat", boom)
     monkeypatch.setattr(fast, "research", boom)
-    monkeypatch.setattr(openclaw, "agent_turn", boom)
+    monkeypatch.setattr(brain, "agent_turn", boom)
     try:
         r = router.answer("hello", lane="fast")
     except Exception as e:
@@ -322,9 +322,9 @@ def test_a_hung_model_subprocess_is_a_timeout_not_a_hang(fake_llm, monkeypatch):
 
     monkeypatch.setattr(fast, "chat", hang)
     monkeypatch.setattr(fast, "research", hang)
-    from core import openclaw
-    monkeypatch.setattr(openclaw, "agent_turn",
-                        lambda q, timeout=None: "Took the slow road.")
+    from core import brain
+    monkeypatch.setattr(brain, "agent_turn",
+                        lambda q, **k: "Took the slow road.")
     from core import memory
     monkeypatch.setattr(memory, "search", lambda *a, **k: [])
     monkeypatch.setattr(memory, "save_note", lambda **k: "/vault/n.md")

@@ -80,6 +80,23 @@ _ALIASES = {
     "website": ("website", "website url", "personal website", "url", "web site"),
     "current_company": ("current company", "company", "employer", "current employer",
                         "present company"),
+    "current_title": ("current title", "current designation"),
+    "work_email": ("work email address",),
+    "university": ("university", "college", "school", "institution"),
+    "degree": ("degree", "qualification", "highest qualification"),
+    "cgpa": ("cgpa", "gpa", "grade", "percentage"),
+    "graduation_year": ("graduation year", "year of graduation", "passing year",
+                        "year of passing"),
+    "summary": ("summary", "about you", "about yourself", "profile summary",
+                "tell us about yourself", "bio"),
+    # DECLARED BUT BLANK in his store — mapped on purpose, so the refusal is
+    # specific ("I don't have your certifications") instead of a shrug. The
+    # certifications line is disputed, and a job application is the last place to
+    # let a model fill in what it "probably" is.
+    "certifications": ("certifications", "certification", "certificates",
+                       "licenses and certifications"),
+    "current_ctc": ("current ctc", "current compensation", "present salary"),
+    "expected_ctc": ("expected ctc",),
     "current_role": ("current role", "current title", "job title", "title", "role",
                      "position", "current position", "designation"),
     "years_experience": ("years of experience", "experience", "total experience",
@@ -267,7 +284,10 @@ def map_fields(fields, site=None, use_model=True):
     """
     site = site or site_id()
     floor = float(config.get("autofill_map_min", 0.7) or 0.7)
-    known = set(profile_store.KNOWN_KEYS) | set(profile_store.keys())
+    # declared_keys(), not keys(): a BLANK key must still be mappable, so a
+    # "Certifications" field resolves and Claw can say "I don't have your
+    # certifications" instead of the useless "I don't know what that field is".
+    known = set(profile_store.KNOWN_KEYS) | set(profile_store.declared_keys())
 
     unresolved = []
     for f in fields:
@@ -399,6 +419,14 @@ def fill(steps=None, site=None, dry_run=False):
     steps = steps if steps is not None else plan(site=site)
     delay = float(config.get("autofill_field_delay", 0.15) or 0.15)
     results, session = [], []
+
+    # No helper -> Claw cannot click OR type. Say THAT, once, instead of walking the
+    # form and blaming each field for "not focusing". (pointer.MouseControllerMissing
+    # exists precisely so a missing capability is never reported as a failed action.)
+    if pointer.mouse_bin() is None:
+        return {"fields": [], "filled": 0, "verified": 0, "differed": [],
+                "unreadable": [], "missing": [], "unknown": [], "submit": [],
+                "session": [], "dry_run": dry_run, "no_controller": True}
 
     for s in steps:
         row = {k: s[k] for k in ("label", "key", "status", "source", "confidence",
@@ -587,6 +615,9 @@ def speak_result(res):
     One honest spoken line. Never says "done" when a field didn't take, never
     reads a secret out loud, and always ends by handing the form back.
     """
+    if res.get("no_controller"):
+        return ("I can't control the cursor — my mouse helper is missing, so I "
+                "can't type into that form at all.")
     if res.get("dry_run"):
         ready = [f for f in res["fields"] if f["status"] == READY]
         parts = [f"I can fill {len(ready)} field{'s' if len(ready) != 1 else ''}"]
@@ -664,8 +695,13 @@ def voice_lane(query):
     targets = [{"x": f["x"] + f["w"] // 2, "y": f["y"] + f["h"] // 2,
                 "w": f["w"], "h": f["h"], "label": f["label"], "kind": "ax"}
                for f in res["fields"] if f.get("verified") is True]
+    # `point` mirrors targets[0] — the same back-compat contract every other
+    # on-screen lane returns (see the RESPONSE CONTRACT in router.py), so the
+    # overlay and older clients need no server change to draw these boxes.
     return {"route": "autofill", "answer": speak, "speak": speak, "note_path": None,
-            "targets": targets, "autofill": res}
+            "targets": targets,
+            "point": ({"x": targets[0]["x"], "y": targets[0]["y"]} if targets else None),
+            "autofill": res}
 
 
 if __name__ == "__main__":

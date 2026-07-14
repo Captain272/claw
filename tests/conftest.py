@@ -113,7 +113,12 @@ class ClaudeCLIBlocked(RuntimeError):
     pass
 
 
-_CLI_NAMES = ("claude", "openclaw")
+# The `claude` CLI is the ONLY external binary the brain shells out to now — both the
+# fast lane (core/fast.py `claude -p`) and the agent lane (core/brain.py, via the
+# Claude Agent SDK, which spawns the same CLI). A test must never reach the real one:
+# it costs the user's subscription quota and makes the suite non-hermetic.
+# ("openclaw" used to be here too; OpenClaw is gone.)
+_CLI_NAMES = ("claude",)
 
 
 def _looks_like_cli(cmd):

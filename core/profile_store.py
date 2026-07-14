@@ -245,6 +245,20 @@ def keys():
     return sorted(k for k, v in load()["fields"].items() if _present(v))
 
 
+def declared_keys():
+    """
+    Every key the store DECLARES, including the ones left blank.
+
+    keys() deliberately hides blanks (they aren't facts). But the label mapper needs
+    them: a form asking "Certifications" should map to the `certifications` key and
+    then report "I don't have your certifications" — a specific, actionable refusal.
+    Without this it maps to nothing and Claw says the vaguer, less useful "I wasn't
+    sure what that field wants". Same refusal either way — but one of them tells him
+    exactly which fact to give me.
+    """
+    return sorted(load()["fields"].keys())
+
+
 def missing(wanted):
     """The subset of `wanted` that the store does not KNOW — absent keys AND
     keys present but blank (see _present)."""
@@ -253,18 +267,41 @@ def missing(wanted):
             if k and not _present(have.get(k))]
 
 
+def _marks(key, marker):
+    """
+    Does `marker` match `key` on WORD boundaries?
+
+    Matching on raw substrings was wrong in both directions, and it bit us: the
+    marker "pan" matched `current_com·pan·y`, so Claw classified his EMPLOYER as a
+    national ID. Over-hiding looks harmless — but sensitive keys are barred from the
+    label mapper (an untrusted page must not steer a secret), so "Company" silently
+    became unmappable. A security rule that misfires this easily stops being a
+    security rule and starts being a bug.
+
+    So: compare TOKENS. `pan` matches `pan` and `pan_number`, never `company`.
+    Multi-word markers ("date_of_birth", "account_number") match as a contiguous
+    run of tokens.
+    """
+    ktok = [t for t in canon(key).split("_") if t]
+    mtok = [t for t in canon(marker).split("_") if t]
+    if not mtok or len(mtok) > len(ktok):
+        return False
+    return any(ktok[i:i + len(mtok)] == mtok
+               for i in range(len(ktok) - len(mtok) + 1))
+
+
 def is_sensitive(key, store=None):
     """
     True when this key's value must never enter a prompt, a TTS buffer or a log.
-    Explicit `sensitive:` list first, then the built-in substring defaults, then
-    any extra substrings from config (`profile_sensitive_extra`).
+    Explicit `sensitive:` list first, then the built-in defaults, then any extra
+    markers from config (`profile_sensitive_extra`). Matched per-word — see _marks.
     """
     k = canon(key)
     store = store or load()
     if k in store["sensitive"]:
         return True
     extra = tuple(str(s).lower() for s in (config.get("profile_sensitive_extra") or []))
-    return any(s in k for s in SENSITIVE_BY_DEFAULT + extra)
+    return any(_marks(k, m) for m in SENSITIVE_BY_DEFAULT + extra)
 
 
 def set(key, value, sensitive=None):  # noqa: A001 - the verb is right here
@@ -319,7 +356,7 @@ def model_value(key, store=None):
     k = canon(key)
     store = store or load()
     v = store["fields"].get(k)
-    if v is None:
+    if not _present(v):          # a blank is MISSING, not a known-empty value
         return None
     return placeholder(k) if is_sensitive(k, store) else v
 
@@ -364,7 +401,13 @@ def render(template):
     for m in PLACEHOLDER_RE.finditer(str(template)):
         k = canon(m.group(1))
         v = store["fields"].get(k)
-        if v is None:
+        # A BLANK IS MISSING — the same rule get()/has()/missing() enforce, applied
+        # at the one place it can actually do damage. `notice_period: ""` used to
+        # render to "" and get TYPED, so Claw would silently answer a form question
+        # with an empty string instead of admitting it doesn't know. A confident
+        # blank is the quietest kind of fabrication; it must raise, like an absent
+        # key, and let the caller say "I don't have that".
+        if not _present(v):
             raise MissingKey(k)
         out.append(template[last:m.start()])
         out.append(v)

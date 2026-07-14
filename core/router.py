@@ -42,7 +42,8 @@ mouse action taken); that key is unchanged apart from gaining w/h/kind.
 """
 import re
 
-from . import agents, config, context, fast, jobs, memory, openclaw, skills, think
+from . import (agents, autofill, config, context, fast, jobs, memory, openclaw,
+               skills, think)
 
 _SAVE_INTENT = re.compile(
     r"\b(research|look up|find out|save this|remember|note that|write.*note|dig into)\b",
@@ -64,9 +65,17 @@ def _quota_reply(exc, route="fast"):
 
 
 def classify(query):
-    """Return lane name: point, status, capture, recall, guide, think, agent, research, or fast."""
+    """Return lane name: autofill, point, status, capture, recall, guide, think,
+    agent, research, or fast."""
     c = config.load()
     low = query.lower()
+    # AUTOFILL BEFORE POINT. `point_triggers` contains "fill in", so "fill in this
+    # form" would otherwise classify as `point` and become a single blind click on
+    # one field. Filling a form is a different act entirely: read EVERY field, type
+    # from the keyed profile, verify each one by reading it back, and stop before
+    # submit. Getting this precedence wrong doesn't degrade the feature — it hides it.
+    if autofill.parse_fill_request(low):
+        return "autofill"
     # point/click is an on-screen action — decide it before the text lanes
     for trig in c.get("point_triggers", []):
         if trig in low:
@@ -455,6 +464,14 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             return result
         # no screenshot AND no OS context (or the model failed) -> fall through
 
+    if lane == "autofill":
+        # Read every field, type the EXACT value from the keyed profile, read each
+        # one back off the AX tree to confirm what actually landed, and stop before
+        # submit. Sensitive values never reach the model — it only ever sees
+        # {{profile.pan}}; core/autofill.py substitutes the real digits at type time.
+        result = autofill.voice_lane(query)
+        if result:
+            return result
     if lane == "point":
         return _point(query, image_path)
     if lane == "screen":

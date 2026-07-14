@@ -106,6 +106,57 @@ _SHAPE_RES = (
 )
 
 
+# --------------------------------------------------------------------------
+# THE THIRD NET: the user's ACTUAL profile values.
+#
+# Key names and shapes cannot save you from the values that matter most. The
+# user's date of birth is "1991-04-02" — that is indistinguishable from any other
+# date. Their address is prose. Their CTC is a number. So:
+#
+#     log.info("typed %s into the box", value)     # value = the real DOB
+#
+# has no sensitive key name in it and no recognizable secret shape — both of the
+# nets above sail straight past it, and the DOB lands in the log.
+#
+# core/profile_store.py knows the actual values, and which of its keys are
+# sensitive. So we ask it, and scrub those literal strings out of every line.
+# This is the same net profile_store.redact() puts under prompts and TTS; a log
+# file is just one more egress, and it deserves the same one.
+#
+# Rules this must obey, because it is handling the crown jewels:
+#   * NEVER log what it reads (no debug line here, ever).
+#   * Fail OPEN on read errors but CLOSED on content: if the store can't be read
+#     we simply have nothing to scrub — we must not crash the logger.
+#   * Cheap: profile_store.load() re-reads and re-parses the YAML on every call,
+#     so cache on (mtime, size) rather than paying that per log line.
+#   * Only scrub values of length >= 4 — scrubbing "3" would blank out every
+#     number in every log line.
+# --------------------------------------------------------------------------
+_PROFILE_CACHE = {"stamp": None, "values": ()}
+
+
+def _profile_secrets():
+    """The user's sensitive profile VALUES, longest first. Never raises."""
+    try:
+        from . import profile_store
+
+        p = profile_store.path()
+        stat = p.stat() if p.exists() else None
+        stamp = (stat.st_mtime_ns, stat.st_size) if stat else None
+        if stamp == _PROFILE_CACHE["stamp"]:
+            return _PROFILE_CACHE["values"]
+
+        store = profile_store.load()
+        values = tuple(sorted(
+            (str(v) for k, v in store["fields"].items()
+             if v and len(str(v)) >= 4 and profile_store.is_sensitive(k, store)),
+            key=len, reverse=True))          # longest first: don't leave substrings
+        _PROFILE_CACHE.update(stamp=stamp, values=values)
+        return values
+    except Exception:
+        return _PROFILE_CACHE["values"]      # stale is better than crashing the logger
+
+
 def redact(text):
     """Scrub secrets out of a string. Idempotent; never raises."""
     try:
@@ -115,6 +166,9 @@ def redact(text):
     s = _KV_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}{REDACTED}", s)
     for rx in _SHAPE_RES:
         s = rx.sub(REDACTED, s)
+    for value in _profile_secrets():         # the user's real DOB / address / CTC
+        if value in s:
+            s = s.replace(value, REDACTED)
     return s
 
 

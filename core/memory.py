@@ -477,18 +477,37 @@ def _spawn(fn):
 # nothing either. It rejected every real fact it was shown. Hence the slack below:
 # optional auxiliaries/adverbs after "I", and a multi-word subject after "my".
 _DURABLE_RE = re.compile(
-    # "I [have|now|just|always|…] <durable verb>"
+    # 1. Explicit present-tense preference/usage verbs: "I prefer", "I now use".
     r"\bi\s+(?:(?:have|had|has|am|now|just|recently|already|always|usually|never|also|"
     r"finally|still|only|generally|typically|mostly)\s+){0,3}"
-    r"(?:prefer|like|love|hate|use|used|using|switch(?:ed|ing)?|mov(?:e|ed|ing)|"
-    r"decid(?:e|ed)|chose|choose|pick(?:ed)?|adopt(?:ed)?|start(?:ed)?|stopp(?:ed)?|"
-    r"quit|dropp(?:ed)?|run|running|work(?:ing)?|liv(?:e|ing)|based|trad(?:e|ing)|"
-    r"build(?:ing)?|own|need|want|don'?t)\b"
-    # "my <thing, up to 4 words> is/are/was/…"
+    r"(?:prefer|like|love|hate|use|using|need|want|own|run|work|live|trade|build|"
+    r"don'?t)\b"
+    # 2. MORPHOLOGY, not vocabulary: any past tense / past participle after "I",
+    #    "I have" or "I've". This is what catches "I have GONE back to flake8",
+    #    "I've MIGRATED", "I REVERTED", "I SETTLED on" — verbs a hand-written list
+    #    will never finish enumerating. The previous version listed the verbs, missed
+    #    "gone", and silently dropped a fact that was meant to supersede another one.
+    r"|\bi\s+(?:(?:have|had|'ve)\s+)?(?:\w+\s+){0,2}?\w+(?:ed|en|ne|wn|ung|ought|elt)\b"
+    # 3. "my <thing, up to 4 words> is/are/was/…"
     r"|\bmy\s+(?:[\w-]+\s+){1,4}?(?:is|are|was|were|will be|moved|changed|becomes?)\b"
-    # contractions: "I've moved", "I'm based in …"
-    r"|\bi'(?:ve|m)\s+[\w-]+"
+    # 4. "I'm based in …", explicit change markers.
+    r"|\bi'm\s+[\w-]+"
     r"|\bfrom now on\b|\bgoing forward\b|\bno longer\b",
+    re.IGNORECASE,
+)
+
+# Ephemeral ACTIONS, rejected before we spend a model call. Rule 2 above is morphological
+# and therefore catches every past-tense verb, including "I ran the tests" and "I fixed
+# the bug" — true first-person statements that are worth exactly nothing tomorrow. He is
+# a heavy CLI user, so these are most of what he says; sending each one to Gate 2 would
+# burn his Claude quota (which he ran dry once already today) to be told SKIP every time.
+# Gate 2 would reject them anyway. This just stops us paying to ask.
+_EPHEMERAL_RE = re.compile(
+    r"\bi\s+(?:have\s+|had\s+|just\s+|'ve\s+)*"
+    r"(?:ran|run|fixed|tried|created|made|deleted|removed|added|opened|closed|pushed|"
+    r"pulled|committed|merged|tested|checked|restarted|killed|clicked|typed|saw|seen|"
+    r"noticed|forgot|forgotten|finished|asked|said|told|read|wrote|written|copied|"
+    r"pasted|renamed|refactored|debugged|looked|found|got|went)\b",
     re.IGNORECASE,
 )
 
@@ -522,6 +541,8 @@ def _gate(text):
     if not (12 <= len(t) <= 400):
         return False
     if _NOT_A_FACT_RE.search(t):
+        return False
+    if _EPHEMERAL_RE.search(t):     # "I ran the tests" — true, and worthless tomorrow
         return False
     return bool(_DURABLE_RE.search(t))
 

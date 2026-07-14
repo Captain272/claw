@@ -103,12 +103,34 @@ def _strip_frontmatter(text):
     return re.sub(r"^---\n.*?\n---\n", "", text, count=1, flags=re.DOTALL).strip()
 
 
+# Sections that must survive any budget. Matched on the heading, case-insensitively.
+#
+# WHY THESE TWO. Trimming drops trailing sections, and "Disputed" sits LAST in USER.md
+# — so the first thing an over-budget profile would silently delete is the section that
+# says "his AWS cert is disputed, do not state it as fact". The profile is currently
+# 2852 chars against a 3000 cap: the moment he fills in his three ⬜ priorities, it goes
+# over, and Claw starts confidently claiming a certification he may never have earned.
+# A budget rule that quietly removes the anti-fabrication rules is a fabrication bug
+# with a delay fuse. Identity is protected for the same reason skills.py never trims an
+# always_on skill: a half-delivered identity is worse than a long one.
+_PROTECTED = ("identity", "disputed")
+
+
+def _protected(section):
+    head = section.lstrip("# ").strip().lower()
+    return any(head.startswith(p) for p in _PROTECTED)
+
+
 def _budgeted(text, cap):
     """
-    Trim to `cap` chars by dropping WHOLE trailing sections, never by cutting a
-    sentence in half. A truncated bullet ("Don't ask for confirm") reads as an
-    instruction and gets obeyed as one, so the block only ever shrinks in units
-    the model can still parse.
+    Trim to `cap` chars by dropping WHOLE sections, never by cutting a sentence in
+    half. A truncated bullet ("Don't ask for confirm") reads as an instruction and
+    gets obeyed as one, so the block only ever shrinks in units the model can still
+    parse.
+
+    Protected sections (_PROTECTED) are emitted whatever the budget says; the ones
+    that get dropped are the merely-useful ones in the middle. Over budget, Claw would
+    rather forget his working style than forget what he must not claim.
     """
     if len(text) <= cap:
         return text
@@ -116,13 +138,22 @@ def _budgeted(text, cap):
     if len(parts) <= 1:
         return text[:cap].rsplit("\n", 1)[0]
     head, sections = parts[0], ["## " + s for s in parts[1:]]
-    out, used = [head], len(head)
+
+    keep = [s for s in sections if _protected(s)]
+    used = len(head) + sum(len(s) for s in keep)
+
+    out, dropped = [head], False
     for s in sections:
+        if _protected(s):
+            out.append(s)
+            continue
         if used + len(s) > cap:
-            out.append(f"\n[profile truncated at {cap} chars — trim USER.md]\n")
-            break
+            dropped = True
+            continue                      # skip it — but keep scanning for protected
         out.append(s)
         used += len(s)
+    if dropped:
+        out.append(f"\n[profile over {cap} chars — some sections dropped. Trim USER.md.]\n")
     return "".join(out)
 
 

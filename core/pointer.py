@@ -443,9 +443,17 @@ def type_value(text, sensitive=False):
 
 
 def click_point(x, y):
-    """Click a screen point. Coordinates are not secret — the helper is fine here."""
+    """Click a screen point. Coordinates are not secret — the helper is fine here.
+
+    MouseControllerMissing PROPAGATES: if the helper is gone, Claw cannot click at
+    all, and autofill must say so rather than grind through a form reporting that
+    each field "wouldn't focus". A missing capability and a failed action are
+    different sentences, and the user needs the true one.
+    """
     try:
         return _run("click", int(x), int(y)).returncode == 0
+    except MouseControllerMissing:
+        raise
     except Exception:
         return False
 
