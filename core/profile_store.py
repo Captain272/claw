@@ -48,6 +48,9 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from . import config
+from .log import get_logger
+
+log = get_logger(__name__)
 
 _LOCK = threading.Lock()
 
@@ -161,9 +164,11 @@ def load():
     # last-one-wins pick a value to type into a form (see duplicate_keys).
     ambiguous = duplicate_keys(text)      # a list — `set` is shadowed in this module
     if ambiguous:
-        print(f"[claw] profile: {', '.join(sorted(ambiguous))} listed more than once "
-              f"in {p} — ignoring (ambiguous). Fix the file: keep ONE line per key.",
-              flush=True)
+        # KEY NAMES only — never the values. That is why this logs `ambiguous` (a
+        # list of key names) and the path, and nothing out of `fields`.
+        log.warning("profile: %s listed more than once in %s — ignoring (ambiguous). "
+                    "Fix the file: keep ONE line per key.",
+                    ", ".join(sorted(ambiguous)), p)
     fields = data.get("fields") or {}
     if isinstance(fields, dict):
         for k, v in fields.items():

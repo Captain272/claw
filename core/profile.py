@@ -157,6 +157,32 @@ def _budgeted(text, cap):
     return "".join(out)
 
 
+# PRECEDENCE. The profile is the AUTHORITY on him; everything else in the prompt is
+# supplementary. This has to be said out loud, because position works against it.
+#
+# MEASURED, not guessed: for "what am I currently working on?", the profile sits at
+# char 1148 of a 6771-char prompt (16% in), while the retrieved vault notes land at
+# 6303 — the very last thing before the question — and the live screen block is
+# appended after even that. The model reached for the tail: it answered "you're in
+# Cursor on the Claw repo, and Obsidia is in launch phase" (both true, both from the
+# notes/screen) and never mentioned Hamhey, which is in the profile and nowhere else.
+# It passed on some runs and failed on others, purely on which context won.
+#
+# A memory that is right SOMETIMES is worse than one that is never right, because you
+# learn to trust it. Retrieved notes are EPISODIC and PARTIAL — they are what he
+# happened to say once, not the standing truth about his life. They must never quietly
+# outrank the profile on a question the profile answers.
+_PRECEDENCE = (
+    "\nThis profile is the AUTHORITATIVE source for who he is, what he is working on, "
+    "his priorities, and how he wants to be treated. Notes retrieved from his vault and "
+    "anything visible on his screen are supplementary and PARTIAL — they show a slice of "
+    "one moment, not the standing truth. When the question is about HIM — his identity, "
+    "his projects, his priorities, his preferences — answer from THIS profile, and use a "
+    "note or the screen only to ADD detail to it, never to replace or contradict it. "
+    "If the profile lists several projects, name them all; do not narrow to whichever "
+    "one a note or his current window happens to mention."
+)
+
 # The one rule that outranks everything else in the block.
 _HONESTY = (
     "\nIf a fact about him is NOT in this profile and NOT in his notes below, you "
@@ -178,7 +204,25 @@ def block():
         "=== WHO YOU ARE TALKING TO (always true — this is not a search result) ===\n"
         + _budgeted(text, cap)
         + "\n"
+        + _PRECEDENCE
         + _HONESTY
+    )
+
+
+def reminder():
+    """
+    A one-line restatement of the profile's authority, emitted AFTER the retrieved notes
+    (core/context.py).
+
+    Position is the whole reason this exists. The profile is early in the prompt and the
+    notes and screen are last, and last is what the model reaches for. Saying "the
+    profile wins" only inside the profile is saying it in the place least likely to be
+    read at answer time. So it is said again, at the bottom, where the competition is.
+    """
+    return (
+        "Reminder: the profile at the top is the authority on who he is, what he is "
+        "working on, and what he prefers. The notes and screen above are partial "
+        "snapshots — they add detail, they never override it."
     )
 
 

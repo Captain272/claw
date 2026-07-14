@@ -275,3 +275,57 @@ def test_json_mode_emits_one_object_per_line(monkeypatch):
 def test_get_logger_namespaces_by_module():
     assert log.get_logger("core.router").name == "claw.router"
     assert log.get_logger("core").name == "claw"
+
+
+# ==========================================================================
+# REGRESSION — logger reentrancy.
+#
+# core/log.py reads the profile store to scrub the user's real DOB/address/CTC out
+# of log lines. But profile_store ITSELF logs (a duplicated key is a warning). So:
+#
+#     redact() -> _profile_secrets() -> profile_store.load()
+#              -> load() logs a warning -> formatter -> redact() -> ...
+#
+# The recursion is not infinite — the mtime cache fills and it unwinds — which is
+# exactly what made it sneaky: nothing crashed, and the only symptom was ONE load()
+# emitting the same warning ~100 times. Any module log.py reads from can close this
+# loop merely by logging, so the guard lives in log.py.
+# ==========================================================================
+def test_a_module_that_logs_while_the_logger_reads_it_does_not_recurse(capture,
+                                                                       monkeypatch,
+                                                                       tmp_path):
+    from core import profile_store as ps
+
+    p = tmp_path / "profile.yaml"
+    p.write_text(                      # a DUPLICATED key -> load() emits a warning
+        "version: 1\n"
+        "fields:\n"
+        "  email: right@example.com\n"
+        "  pan: ABCDE1234F\n"
+        "  email: wrong@example.com\n"
+    )
+    monkeypatch.setattr(ps, "path", lambda: p)
+    log._PROFILE_CACHE.update(stamp=None, values=())
+
+    ps.load()
+
+    dupes = [l for l in capture if "listed more than once" in l]
+    assert len(dupes) == 1, (
+        f"profile_store.load() emitted its warning {len(dupes)} times. The logger is "
+        f"re-entering itself: redact() -> _profile_secrets() -> load() -> log -> "
+        f"redact() -> ...")
+
+
+def test_the_reentrancy_guard_does_not_disable_redaction(capture, monkeypatch,
+                                                         tmp_path):
+    """The guard returns CACHED values while re-entered. Prove that normal (non-
+    reentrant) logging still scrubs — i.e. the fix didn't quietly turn the net off."""
+    from core import profile_store as ps
+
+    p = tmp_path / "profile.yaml"
+    p.write_text("version: 1\nfields:\n  pan: ABCDE1234F\n  dob: '1991-04-02'\n")
+    monkeypatch.setattr(ps, "path", lambda: p)
+    log._PROFILE_CACHE.update(stamp=None, values=())
+
+    log.get_logger("core.autofill").info("typed 1991-04-02 into the box")
+    assert "1991-04-02" not in capture[-1], "the reentrancy guard disabled redaction"

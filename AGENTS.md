@@ -81,7 +81,28 @@ What's covered, and why each part exists:
 - `test_memory_backend.py` — read-only. Pins the `containerTag` (singular, for
   `/v3/documents`) vs `containerTags` (plural array, for `/v3/search`) asymmetry that
   silently returned zero results for weeks.
-- `test_log.py` — proves `core/log.py` never leaks a secret.
+- `test_log.py` — proves `core/log.py` never leaks a secret, and that the logger cannot
+  re-enter itself (it reads the profile store, which itself logs).
+- **`test_secrets_leak.py` — the perimeter.** ~/.claw/profile.yaml holds the user's real
+  identity and (soon) PAN/DOB/address/bank. Claw SPEAKS, writes vault notes, logs to disk,
+  pastes prompts and shells out. Each of those is an egress, and this file enumerates them
+  and asserts the values never arrive:
+
+  | egress | guarded by |
+  | --- | --- |
+  | the model prompt | `profile_store.model_value/model_block` → placeholders |
+  | the spoken line / vault note | `profile_store.redact()` (value-based) |
+  | stdout + log files | `core/log.py` (key **and** shape **and** value based) |
+  | disk (`autofill_session.json`) | keys + coordinates only, never values, `chmod 600` |
+  | **argv** | `pointer.type_value(sensitive=True)` types in-process via CGEvents and **refuses** to fall back to the `mouse-controller` helper — argv is world-readable, so `mouse-controller type <PAN>` would publish a national ID to `ps aux` |
+
+  The value-based nets are the load-bearing ones: a DOB is `1991-04-02` and an address is
+  prose — no key name, no shape. Only something that knows the user's *actual* values can
+  scrub those, which is why `core/log.py` consults the profile store instead of trusting
+  its own regexes.
+- `test_autofill.py` / `test_brain.py` / `test_ipc_contract.py` — the autofill decision
+  rules (what gets refused, and what may never reach the model), the Agent SDK path (cost
+  dial, sandbox, fail-soft), and the Python↔Electron `targets`/IPC-channel contract.
 
 **Known-broken behaviour is pinned with `@pytest.mark.xfail(strict=True)`**, never deleted
 and never weakened. Each xfail's `reason` names the file, the cause and the fix. A strict
@@ -107,6 +128,33 @@ profile store (PAN / DOB / bank / passport). `core/log.py` redacts on the *compo
 line — so `log.info("dob: %s", dob)` is scrubbed even though neither the format string nor
 the argument is a secret on its own — but the filter is the safety net, not the plan: use
 `log.safe(obj)` for dicts and `log.mask(v)` for a value you know is sensitive.
+
+### Migrating a `print()`
+
+Mechanical, and it preserves the `[claw] ` prefix people grep for:
+
+```python
+print(f"[claw] skills: {n} active", flush=True)      # before
+log.info("skills: %d active", n)                     # after -> [claw] skills: 3 active
+
+print(f"[claw] TTS warm failed: {e}", flush=True)    # before
+log.warning("TTS warm failed (will lazy-load): %s", e)  # -> [claw] warning: TTS warm failed…
+```
+
+Rules:
+- **Drop the `[claw] ` prefix from the message** — the formatter adds it. (It also strips a
+  leftover one, so a half-migrated line never reads `[claw] [claw]`.)
+- **`%s` lazy args, not f-strings.** An f-string is interpolated even when the level is off,
+  and — more importantly — redaction runs on the *composed* line either way, so you gain
+  nothing by pre-formatting and you pay for it on every suppressed DEBUG.
+- **`INFO` prints as before; `WARNING`/`ERROR` get a level word.** Use `log.exception(...)`
+  inside an `except` to capture the traceback.
+- **Leave `if __name__ == "__main__"` blocks as `print()`.** Those are the module's debug
+  CLI (`python -m core.autofill`) — that output is a user interface, not a log.
+- **A module that `core/log.py` reads from must not create a cycle.** `log.py` scrubs the
+  user's real profile values, so it reads `~/.claw/profile.yaml` — *directly*, with a silent
+  parse, precisely so it never calls `profile_store.load()`, which itself logs. If you add a
+  new source to `log.py`, keep that property or the logger re-enters itself.
 
 ## Working style
 

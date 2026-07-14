@@ -92,6 +92,28 @@ def test_profile_never_comes_back_as_a_search_hit(vault):
     assert not [h for h in hits if pathlib.Path(h["path"]) == profile.path()]
 
 
+def test_the_profile_gets_the_last_word_over_retrieved_notes(vault, key_stub):
+    """
+    THE FLAKINESS BUG. "What am I currently working on?" passed on some runs and failed
+    on others. Not truncation — the profile was intact and "Hamhey" was in the prompt.
+    It was POSITION: the profile sat at 16% of the prompt while the retrieved notes (and
+    the screen block router.py appends after them) were the last thing before the
+    question, so the model answered from the tail and named only the project a note
+    happened to mention.
+
+    A memory that is right sometimes is worse than one that is never right, because you
+    learn to trust it. So Tier 0 restates its authority AFTER the notes, where the
+    competition actually is.
+    """
+    memory.capture_fact("Obsidia is in active launch phase.", fact_key="obsidia")
+    sp = context.system_prompt("obsidia launch")
+
+    notes_at = sp.find("Relevant notes from his Obsidian vault")
+    reminder_at = sp.find(profile.reminder())
+    assert notes_at > 0, "precondition: a note was actually retrieved"
+    assert reminder_at > notes_at, "Tier 0 must get the LAST word, not just the first"
+
+
 def test_profile_edits_take_effect_without_a_restart(vault):
     """The old _SEED_CACHE never invalidated: editing your own profile did nothing
     until you restarted. That is a good way to teach someone their profile is fake."""

@@ -82,16 +82,40 @@ def test_recall_lane_contract(fake_llm, monkeypatch):
     assert r["sources"] == ["Pricing"]
 
 
-def test_recall_with_no_notes_says_so_and_does_not_ask_the_model(fake_llm, monkeypatch):
-    from core import memory
+def test_recall_with_no_source_at_all_says_so_and_does_not_ask_the_model(
+        fake_llm, monkeypatch):
+    """No notes, no conversation, AND no profile — so there is nothing to ground an
+    answer in. Calling the model here is exactly how a lane invents an answer it has
+    no source for."""
+    from core import memory, profile
     monkeypatch.setattr(memory, "context_block", lambda q, limit=5: ("", []))
+    monkeypatch.setattr(profile, "exists", lambda: False)
     r = router.answer("what did I decide about pricing")
     assert_contract(r)
     assert r["route"] == "recall"
     assert "don't have anything" in r["answer"].lower()
     assert fake_llm.calls == [], (
-        "recall with an empty vault must NOT call the model — that is exactly how a "
+        "recall with NO source must NOT call the model — that is exactly how a "
         "lane invents an answer it has no source for")
+
+
+def test_recall_with_no_notes_still_answers_from_the_profile(fake_llm, monkeypatch):
+    """REGRESSION. "No notes" is not "no source".
+
+    The bail used to fire on notes alone, which made the MEMORY lane the one lane
+    that could not see memory: it returned before building the prompt, so it never
+    received the always-on profile every other lane gets. "What did I study at
+    university?" matches no note — and the answer is sitting in USER.md.
+    """
+    from core import memory, profile
+    monkeypatch.setattr(memory, "context_block", lambda q, limit=5: ("", []))
+    monkeypatch.setattr(profile, "exists", lambda: True)
+    r = router.answer("what did I study at university")
+    assert_contract(r)
+    assert r["route"] == "recall"
+    assert fake_llm.calls, (
+        "with a profile on disk the recall lane MUST reach the model — the profile "
+        "is the source, and refusing here is a false 'I don't know'")
 
 
 def test_status_lane_contract(fake_llm, monkeypatch):

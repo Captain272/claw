@@ -244,3 +244,129 @@ def test_the_session_file_is_chmod_600(seeded):
                                             "x": 1, "y": 2, "w": 3, "h": 4}])
     mode = autofill._session_path().stat().st_mode & 0o777
     assert mode == 0o600, f"the session file is {oct(mode)} — it must not be world-readable"
+
+
+# ==========================================================================
+# EGRESS 6 — ARGV. The one that publishes a national ID to `ps aux`.
+#
+# Claw types into forms by shelling out to a `mouse-controller` helper:
+#
+#     subprocess.run([mouse_bin, "type", text])        # <- text is an ARGV ARGUMENT
+#
+# Argv is WORLD-READABLE on macOS. For as long as that process lives, ANY other
+# process on the machine — any app, any script, any npm postinstall — can read the
+# full command line out of `ps aux`. A PAN or a date of birth passed that way is
+# not "in memory"; it is published.
+#
+# So secrets are typed by core/pointer.py IN-PROCESS, as CGEvent keystrokes posted
+# from the Claw process itself. They never become an argument to anything. And when
+# that in-process path is unavailable, pointer.type_value(sensitive=True) REFUSES
+# and types nothing — it does not quietly downgrade to the argv helper.
+#
+# A refusal is recoverable. `ps aux` is not.
+# ==========================================================================
+class _ArgvSpy:
+    """Records every argv list any subprocess would have been launched with."""
+
+    def __init__(self):
+        self.calls = []
+
+    def run(self, cmd, *a, **k):
+        self.calls.append(list(map(str, cmd)))
+
+        class R:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        return R()
+
+    def flat(self):
+        return " ".join(" ".join(c) for c in self.calls)
+
+
+@pytest.fixture
+def argv(monkeypatch):
+    from core import pointer
+    spy = _ArgvSpy()
+    monkeypatch.setattr(pointer.subprocess, "run", spy.run)
+    monkeypatch.setattr(pointer, "mouse_bin", lambda: "/usr/local/bin/mouse-controller")
+    return spy
+
+
+def test_a_sensitive_value_is_never_passed_as_a_subprocess_argument(seeded, argv,
+                                                                    monkeypatch):
+    """The in-process typing path is UNAVAILABLE (no pyobjc/Quartz). A sensitive
+    value must then be REFUSED — never handed to the argv helper as a fallback."""
+    from core import pointer
+    monkeypatch.setattr(pointer, "_type_in_process", lambda text: False)
+
+    ok = pointer.type_value(SECRETS["pan"], sensitive=True)
+
+    assert ok is False, "a secret was typed despite the in-process path being down"
+    assert argv.calls == [], (
+        "the mouse-controller was invoked with a SENSITIVE value on the command line. "
+        "`ps aux` now shows the user's PAN to every process on the machine.")
+    assert_no_secret_in(argv.flat(), "subprocess argv")
+
+
+def test_a_sensitive_value_typed_in_process_never_reaches_argv(seeded, argv,
+                                                               monkeypatch):
+    """The happy path: CGEvents are available, so the secret is typed as keystrokes
+    from this process and no subprocess is spawned at all."""
+    from core import pointer
+    typed = []
+    monkeypatch.setattr(pointer, "_type_in_process",
+                        lambda text: typed.append(text) or True)
+
+    assert pointer.type_value(SECRETS["dob"], sensitive=True) is True
+    assert typed == [SECRETS["dob"]]                  # it really was typed
+    assert argv.calls == []                           # ...and never shelled out
+    assert_no_secret_in(argv.flat(), "subprocess argv")
+
+
+def test_a_NON_sensitive_value_may_fall_back_to_the_helper(seeded, argv, monkeypatch):
+    """The refusal must be scoped to secrets. An email address falling back to the
+    helper is fine — otherwise the whole feature stops working off-Quartz."""
+    from core import pointer
+    monkeypatch.setattr(pointer, "_type_in_process", lambda text: False)
+
+    assert pointer.type_value("ada@example.com", sensitive=False) is True
+    assert argv.calls, "a non-sensitive value should still use the helper fallback"
+    assert "ada@example.com" in argv.flat()
+
+
+def test_autofill_marks_sensitive_fields_sensitive_when_it_types_them(seeded,
+                                                                      monkeypatch):
+    """
+    The LINK that makes all of the above real. pointer.type_value() only protects a
+    value if its caller says the value is sensitive. If autofill ever stops passing
+    `sensitive=`, the argv defence silently switches itself off and every PAN goes
+    back onto the command line.
+    """
+    from core import autofill
+
+    seen = []
+    monkeypatch.setattr(autofill.pointer, "mouse_bin", lambda: "/bin/true")
+    monkeypatch.setattr(autofill.pointer, "click_point", lambda x, y: True)
+    monkeypatch.setattr(autofill.pointer, "clear_focused", lambda: True)
+    monkeypatch.setattr(autofill.screen, "is_focused", lambda s: True)
+    monkeypatch.setattr(autofill.screen, "element_value", lambda el: "")
+    monkeypatch.setattr(
+        autofill.pointer, "type_value",
+        lambda text, sensitive=False: seen.append((text, sensitive)) or True)
+
+    steps = autofill.plan(
+        [{"role": "AXTextField", "label": "PAN", "placeholder": "", "value": "",
+          "secure": False, "x": 1, "y": 2, "w": 9, "h": 9, "_el": None},
+         {"role": "AXTextField", "label": "Email address", "placeholder": "",
+          "value": "", "secure": False, "x": 1, "y": 3, "w": 9, "h": 9, "_el": None}],
+        site="example.com", use_model=False)
+    autofill.fill(steps, site="example.com")
+
+    by_value = dict(seen)
+    assert by_value.get(SECRETS["pan"]) is True, (
+        "autofill typed the PAN WITHOUT marking it sensitive — pointer.type_value "
+        "will now happily fall back to the argv helper and publish it to `ps aux`.")
+    assert by_value.get("ada@example.com") is False, (
+        "the email was marked sensitive; over-marking disables the helper fallback "
+        "for values that don't need it")

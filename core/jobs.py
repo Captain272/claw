@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 
-from . import brain, config, context, memory, tts
+from . import brain, config, context, fast, memory, tts
 
 _MAX_JOBS = 50
 _LOCK = threading.Lock()
@@ -160,6 +160,17 @@ def _run(job, on_done=None):
             ("cost_usd", "seconds", "turns", "tools", "input_tokens",
              "output_tokens", "cache_read_tokens", "cache_write_tokens")
         }
+    except fast.ClaudeQuotaError as e:
+        # A dry subscription is not a crash, and must not be reported as one. Say the
+        # one honest sentence (with the reset time when the CLI gave us one) — the same
+        # thing every other lane says — instead of "BrainError: ... error result:
+        # success", which is what the user actually saw before this branch existed.
+        reset = getattr(e, "reset", None)
+        job["status"] = "failed"
+        job["result"] = (f"Out of Claude quota — this agent will run again after the "
+                         f"reset at {reset}." if reset else
+                         "Out of Claude quota — try this agent again after the reset.")
+        job["quota"] = True
     except brain.BrainUnavailable as e:
         # the lane is not wired up (no SDK / no CLI login) — that's a setup problem,
         # and the user needs the actionable sentence, not a traceback

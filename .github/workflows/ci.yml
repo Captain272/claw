@@ -40,6 +40,12 @@ jobs:
         # numpy is NOT optional here even though no test uses it directly: core/tts.py
         # does `import numpy as np` at module scope, and core/server.py imports tts —
         # so without it the whole suite fails at COLLECTION, not at a test.
+        #
+        # claude-agent-sdk is a pure-python wheel and installs fine on Linux. It is
+        # here so tests/test_brain.py's stream tests RUN rather than skip — they drive
+        # a FAKE sdk.query, so importing the SDK costs nothing and calls no CLI. The
+        # two bugs they pin (a successful turn reported as a failure) are exactly the
+        # kind CI should be catching.
         run: |
           python -m pip install --upgrade pip
           python -m pip install \
@@ -49,6 +55,7 @@ jobs:
             PyYAML==6.0.3 \
             requests==2.34.2 \
             numpy==2.4.6 \
+            claude-agent-sdk==0.2.116 \
             pytest==8.4.2 \
             httpx==0.28.1
 

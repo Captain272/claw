@@ -42,7 +42,8 @@ mouse action taken); that key is unchanged apart from gaining w/h/kind.
 """
 import re
 
-from . import (agents, autofill, config, context, fast, jobs, memory, openclaw,
+from . import (agents, autofill, brain, config, context, fast, jobs, memory,
+               profile,
                skills, think)
 
 _SAVE_INTENT = re.compile(
@@ -69,6 +70,18 @@ def classify(query):
     agent, research, or fast."""
     c = config.load()
     low = query.lower()
+    # "CLAW AGENT, ..." — the user NAMING the lane. It wins over every heuristic
+    # below, because a heuristic has no business overruling an explicit instruction.
+    #
+    # This is the invocation the README, SETUP.md and the app's own capability chips
+    # all advertise ("Claw agent, research local LLM runtimes") — and it did not
+    # work. The literal phrase was never in `agent_triggers`, so it fell through to
+    # the RESEARCH lane on the word "research". It only appeared to work in wake
+    # mode, which forces lane="agent" and never consults classify() at all.
+    # The bare form needs the comma: "agent, go find me a flight" is a summons,
+    # but "agent status" is a QUESTION ABOUT agents and belongs to the status lane.
+    if re.match(r"^\s*(hey\s+)?claw[,\s]+agent\b", low) or re.match(r"^\s*agent\s*,", low):
+        return "agent"
     # AUTOFILL BEFORE POINT. `point_triggers` contains "fill in", so "fill in this
     # form" would otherwise classify as `point` and become a single blind click on
     # one field. Filling a form is a different act entirely: read EVERY field, type
@@ -923,7 +936,16 @@ def _recall(query, history=None):
     """
     block, titles = memory.context_block(query, limit=5)
     convo = "\n".join(f"{m['role']}: {m['content']}" for m in (history or [])[-8:])
-    if not block and not convo:
+    # Bail ONLY when there is no source at all — no notes, no conversation, and no
+    # profile. Calling the model with nothing to ground it is precisely how a lane
+    # invents an answer it has no source for.
+    #
+    # But "no NOTES" is not "no source". The early return used to fire on notes
+    # alone, which made the MEMORY lane the one lane that could not see memory: it
+    # returned before building the prompt, so it never received the always-on
+    # profile every other lane gets. "What did I study at university?" matches no
+    # note — and the answer is sitting in USER.md.
+    if not block and not convo and not profile.exists():
         return {"route": "recall",
                 "answer": "I don't have anything in your notes about that.",
                 "speak": "I don't have anything in your notes about that yet.",
@@ -967,8 +989,8 @@ def _research(query, save, route_label="research"):
         # minutes to fail again; speak the honest quota sentence instead
         return _quota_reply(e, route=route_label)
     except Exception:
-        # last resort: the slow OpenClaw agent (still returns an answer)
-        full = openclaw.agent_turn(query, timeout=config.get("agent_timeout", 180))
+        # last resort: the slow agent lane (core/brain.py — still returns an answer)
+        full = brain.agent_turn(query, timeout=config.get("agent_timeout", 300))
         route_label = "research->agent-fallback"
 
     _body, speak = _split_summary(full)

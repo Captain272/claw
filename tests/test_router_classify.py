@@ -206,3 +206,28 @@ class TestRegressionGuideBeatsAgent:
 
     def test_think_beats_research(self):
         assert router.classify("figure out why the tests are failing") == "think"
+
+
+# ── REGRESSION: "Claw agent, ..." never reached the agent lane ────────────────
+# The literal phrase was not in `agent_triggers` (schedule / remind me to /
+# automate / send / run / open the / turn on / turn off), so the invocation the
+# README, SETUP.md and the app's own capability chips all advertise —
+# "Claw agent, research local LLM runtimes" — fell through to the RESEARCH lane
+# on the word "research". It only appeared to work in wake mode, which forces
+# lane="agent" and never calls classify() at all.
+
+def test_naming_the_agent_lane_wins_over_every_heuristic():
+    for q in (
+        "claw agent, research raft consensus and save it",
+        "Claw agent, research local LLM runtimes",     # the app's own chip text
+        "hey claw agent schedule a daily market brief",
+        "agent, go find me a flight",
+    ):
+        assert router.classify(q) == "agent", q
+
+
+def test_a_summons_is_not_confused_with_ordinary_talk_about_agents():
+    # plain research must NOT be hijacked by the new rule…
+    assert router.classify("research raft consensus and save it") == "research"
+    # …and merely mentioning agents is a question, not a summons.
+    assert router.classify("what did I decide about claw agents") == "recall"

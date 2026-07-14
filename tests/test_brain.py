@@ -196,3 +196,102 @@ def test_the_default_toolset_is_bounded():
 def test_max_turns_is_bounded_so_a_runaway_agent_is_not_a_runaway_bill():
     turns = int(config.get("agent_max_turns", 30))
     assert 0 < turns <= 100, f"agent_max_turns={turns} — that is a blank cheque"
+
+
+# --------------------------------------------------------------------------
+# THE STREAM. Two bugs that actually shipped, both the same family: the turn
+# SUCCEEDED and we reported failure. Driven with a fake SDK stream — no network,
+# no `claude` CLI, no quota spent.
+# --------------------------------------------------------------------------
+import asyncio                                          # noqa: E402
+
+# A HARD `import claude_agent_sdk` here fails COLLECTION of this whole module — and
+# with it the 19 tests above, which need no SDK at all — anywhere the SDK isn't
+# installed. That is every CI runner that doesn't explicitly install it, and every
+# dev who hasn't. CI now does install it (.github/workflows/ci.yml), so these run
+# there; this guard keeps the rest of the file alive when it's absent.
+#
+# Importing the SDK spawns nothing and costs nothing: it is a library import, not a
+# `claude` CLI call. The stream tests below drive a FAKE sdk.query.
+try:
+    import claude_agent_sdk as _sdk                     # noqa: E402
+except ImportError:                                     # pragma: no cover
+    _sdk = None
+
+requires_sdk = pytest.mark.skipif(
+    _sdk is None,
+    reason="claude-agent-sdk isn't installed — `pip install claude-agent-sdk` "
+           "(it needs no API key; it drives the `claude` CLI's own login)")
+
+from core.fast import ClaudeQuotaError                  # noqa: E402
+
+
+def _stream(*messages, raises=None):
+    """A fake sdk.query: yield `messages`, then optionally blow up on the way out."""
+    def _query(prompt, options):
+        async def gen():
+            for m in messages:
+                yield m
+            if raises is not None:
+                raise raises
+        return gen()
+    return _query
+
+
+def _say(s):
+    return _sdk.AssistantMessage(content=[_sdk.TextBlock(text=s)], model="sonnet")
+
+
+def _drive(monkeypatch, query_fn, timeout=30):
+    monkeypatch.setattr(_sdk, "query", query_fn)
+    return asyncio.run(brain._run_async("q", object(), _sdk, timeout))
+
+
+# The CLI can emit a terminal frame with is_error=True, subtype="success" and an EMPTY
+# errors list, then exit non-zero. The SDK turns that into a bare
+# Exception("Claude Code returned an error result: success"). Letting it propagate out
+# of the async-for discards a finished, correct, already-PAID-FOR answer.
+_MALFORMED_TAIL = Exception("Claude Code returned an error result: success")
+
+
+@requires_sdk
+def test_a_malformed_terminal_frame_does_not_discard_the_answer(monkeypatch):
+    """The agent did the work; only the last frame was broken. Trust the CONTENT."""
+    out = _drive(monkeypatch, _stream(
+        _say("The default uvicorn port is 8000.\nSUMMARY: It's 8000."),
+        raises=_MALFORMED_TAIL,
+    ))
+    assert "8000" in out["text"], "completed work was thrown away"
+    assert out["degraded"], "the answer limped home — say so, don't hide it"
+
+
+@requires_sdk
+def test_a_quota_notice_is_not_an_answer(monkeypatch):
+    """
+    A dry subscription arrives as ordinary assistant TEXT ("You've hit your session
+    limit · resets 11:50pm") with api_error_status=429 — NOT as an SDK ProcessError.
+    Returned as-is it would be saved to the vault and SPOKEN as though it were the
+    research. It must raise, and carry the reset time so the router can say when to
+    come back.
+    """
+    with pytest.raises(ClaudeQuotaError) as e:
+        _drive(monkeypatch, _stream(
+            _say("You've hit your session limit · resets 11:50pm (Asia/Calcutta)"),
+            raises=_MALFORMED_TAIL,
+        ))
+    assert e.value.reset == "11:50pm"
+
+
+@requires_sdk
+def test_a_truly_empty_run_is_still_a_failure(monkeypatch):
+    """The other side of the coin: no text AND a raise is a real failure."""
+    with pytest.raises(brain.BrainError):
+        _drive(monkeypatch, _stream(raises=Exception("everything is on fire")))
+
+
+@requires_sdk
+def test_a_clean_run_is_not_marked_degraded(monkeypatch):
+    """Don't cry wolf: a turn that ended properly carries no degraded note."""
+    out = _drive(monkeypatch, _stream(_say("All good.\nSUMMARY: fine.")))
+    assert out["text"].startswith("All good.")
+    assert out["degraded"] is None

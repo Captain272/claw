@@ -44,6 +44,7 @@ import logging
 import os
 import re
 import sys
+import threading
 
 _PREFIX = "[claw] "
 _CONFIGURED = False
@@ -134,10 +135,40 @@ _SHAPE_RES = (
 # --------------------------------------------------------------------------
 _PROFILE_CACHE = {"stamp": None, "values": ()}
 
+# REENTRANCY GUARD — load-bearing, not defensive clutter.
+#
+# The cycle is real and it bites immediately: redact() -> _profile_secrets() ->
+# profile_store.load() -> load() logs its "duplicate key" warning -> the formatter
+# calls redact() -> _profile_secrets() -> load() -> ...
+#
+# It is not infinite (the mtime cache eventually fills and unwinds it), which is
+# worse than if it were: it terminates, so nothing crashes, and the only symptom is
+# that a single load() emitted the same warning ~100 times. Any module that log.py
+# reads from can close this loop just by logging, so the guard belongs HERE, at the
+# one place that does the reading.
+#
+# While re-entered we return the cached values. That is the safe direction: the only
+# way to reach this line is from inside a log call that profile_store itself made,
+# and profile_store never logs a VALUE — only key names and paths.
+_LOADING = threading.local()
+
 
 def _profile_secrets():
-    """The user's sensitive profile VALUES, longest first. Never raises."""
+    """The user's sensitive profile VALUES, longest first. Never raises, never recurses.
+
+    Note what this does NOT call: profile_store.load(). load() LOGS (a duplicated key
+    is a warning), and a logger that logs while deciding how to log is the cycle
+    described above. So the YAML is parsed here directly — a plain, silent read — and
+    only profile_store's pure classifier (is_sensitive, which never logs) is reused.
+    The reentrancy guard below stays as a belt: any future call into a module that
+    logs would otherwise reopen the loop.
+    """
+    if getattr(_LOADING, "busy", False):
+        return _PROFILE_CACHE["values"]
     try:
+        _LOADING.busy = True
+        import yaml
+
         from . import profile_store
 
         p = profile_store.path()
@@ -146,15 +177,21 @@ def _profile_secrets():
         if stamp == _PROFILE_CACHE["stamp"]:
             return _PROFILE_CACHE["values"]
 
-        store = profile_store.load()
+        data = yaml.safe_load(p.read_text()) or {}      # silent read — never load()
+        fields = data.get("fields") or {}
+        store = {"fields": fields,
+                 "sensitive": [profile_store.canon(k)
+                               for k in (data.get("sensitive") or [])]}
         values = tuple(sorted(
-            (str(v) for k, v in store["fields"].items()
+            (str(v) for k, v in fields.items()
              if v and len(str(v)) >= 4 and profile_store.is_sensitive(k, store)),
             key=len, reverse=True))          # longest first: don't leave substrings
         _PROFILE_CACHE.update(stamp=stamp, values=values)
         return values
     except Exception:
         return _PROFILE_CACHE["values"]      # stale is better than crashing the logger
+    finally:
+        _LOADING.busy = False
 
 
 def redact(text):

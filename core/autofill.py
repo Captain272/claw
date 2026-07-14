@@ -51,6 +51,9 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 from . import config, fast, pointer, profile_store, screen
+from .log import get_logger
+
+log = get_logger(__name__)
 
 _LOCK = threading.Lock()
 
@@ -551,8 +554,13 @@ def _save_session(site, session):
         p.write_text(json.dumps({"site": site, "at": time.time(),
                                  "fields": session}, indent=2))
         os.chmod(p, 0o600)
-    except Exception:
-        pass
+    except Exception as e:
+        # Still swallowed — losing the correction-learning record must never break a
+        # fill. But it is no longer SILENT: this used to `pass` with no trace, so a
+        # permanently unwritable ~/.claw looked exactly like "the user never corrects
+        # anything". Key names and the path only; `session` carries no values.
+        log.warning("autofill: couldn't save the session record to %s (%s) — "
+                    "correction learning is off for this fill", _session_path(), e)
 
 
 def _load_session():

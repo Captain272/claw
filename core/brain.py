@@ -193,8 +193,22 @@ def _add_dirs():
 # ---- the turn ---------------------------------------------------------------
 
 async def _run_async(prompt, opts, sdk, timeout):
-    """Drive one SDK turn to completion, collecting text + tools + the cost receipt."""
-    text, tools_used, result = [], [], None
+    """
+    Drive one SDK turn to completion, collecting text + tools + the cost receipt.
+
+    COLLECT AS WE GO, AND NEVER THROW AWAY COMPLETED WORK. The messages are
+    accumulated OUTSIDE the try, so if the stream raises at the very end we still
+    have everything the agent actually produced. That is not paranoia — it is a bug
+    we hit: the CLI can emit a terminal frame with is_error=True, subtype="success"
+    and an empty errors list, then exit non-zero. The SDK turns that into a bare
+    Exception("...returned an error result: success"), and the naive shape (let it
+    propagate) discards a finished, correct, already-paid-for answer and reports a
+    failure. The work succeeded; only the last frame was malformed.
+
+    So: when the iterator raises, we trust the CONTENT we received over the FLAG.
+    Real text -> return it. Nothing -> only then is it a failure.
+    """
+    text, tools_used, result, err = [], [], None, None
 
     async def _drive():
         nonlocal result
@@ -211,14 +225,33 @@ async def _run_async(prompt, opts, sdk, timeout):
     try:
         await asyncio.wait_for(_drive(), timeout=timeout)
     except asyncio.TimeoutError:
-        raise BrainError(
+        # A timeout is different: the agent is mid-thought, so a partial answer is
+        # not a finished one. Still, if it produced real text before we cut it off,
+        # that beats nothing — fall through and let the caller decide.
+        err = BrainError(
             f"the agent was still working after {timeout}s and was stopped "
             f"(raise `agent_timeout` if this job legitimately takes longer)"
         )
+    except Exception as e:                    # includes the malformed-terminal-frame case
+        err = e
 
     body = "\n".join(t for t in text if t).strip()
     if result is not None and not body:
         body = (result.result or "").strip()
+
+    # QUOTA FIRST — before we hand `body` back as if it were an answer.
+    # A dry subscription arrives as ordinary assistant TEXT ("You've hit your session
+    # limit · resets 11:50pm") with api_error_status=429, NOT as an SDK ProcessError.
+    # Without this the notice would be returned as the agent's answer, saved to the
+    # vault, and SPOKEN aloud as though it were research. It is not an answer.
+    from .fast import ClaudeQuotaError, quota_check
+    quota_check(body)
+    if getattr(result, "api_error_status", None) == 429:
+        raise ClaudeQuotaError(body[:200] or "the Claude subscription is out of quota")
+
+    if not body and err is not None:
+        raise err if isinstance(err, BrainError) else BrainError(
+            f"{type(err).__name__}: {str(err)[:300]}")
 
     usage = (result.usage if result else None) or {}
     return {
@@ -232,6 +265,9 @@ async def _run_async(prompt, opts, sdk, timeout):
         "cache_write_tokens": usage.get("cache_creation_input_tokens"),
         "session_id": getattr(result, "session_id", None) if result else None,
         "is_error": bool(getattr(result, "is_error", False)) if result else False,
+        # the turn finished but the stream died on the way out — the answer is real,
+        # the bookkeeping isn't. Surfaced so jobs.py can log it without failing the job.
+        "degraded": str(err)[:200] if (err is not None and body) else None,
     }
 
 
@@ -323,10 +359,15 @@ def run(prompt, *, lane="agent", model=None, tools=None, allowed_tools=None,
             f"pip install -U claude-agent-sdk"
         ) from e
 
+    from .fast import ClaudeQuotaError, quota_check
+
     t0 = time.time()
     try:
         out = _sync(lambda: _run_async(prompt, opts, sdk, timeout))
-    except BrainError:
+    except (BrainError, ClaudeQuotaError):
+        # ClaudeQuotaError must reach the router untouched — it is the one error with
+        # a spoken sentence of its own ("out of quota until 11:50pm"). Wrapping it in
+        # a BrainError would strip the reset time and get it read out as a stack trace.
         raise
     except sdk.CLINotFoundError as e:
         raise BrainUnavailable(
@@ -335,10 +376,6 @@ def run(prompt, *, lane="agent", model=None, tools=None, allowed_tools=None,
             f"Code and run `claude` once to sign in. [{e}]"
         ) from e
     except sdk.ProcessError as e:
-        # A dry subscription surfaces here as the CLI's own limit notice. Re-raise it
-        # as the quota error the router already knows how to speak, so the agent lane
-        # degrades exactly like every other lane instead of announcing a stack trace.
-        from .fast import quota_check
         quota_check(str(e))
         raise BrainError(f"the agent process failed: {str(e)[:300]}") from e
     except Exception as e:
@@ -349,8 +386,10 @@ def run(prompt, *, lane="agent", model=None, tools=None, allowed_tools=None,
     if not out["text"]:
         raise BrainError("the agent produced no text (it may have hit max_turns)")
 
-    from .fast import quota_check
-    quota_check(out["text"])   # a limit notice is not an answer
+    if out.get("degraded"):
+        # the answer is real and already paid for; only the terminal frame was bad
+        print(f"[claw] brain: turn completed but the stream ended badly "
+              f"({out['degraded']}) — keeping the answer", flush=True)
 
     print(
         f"[claw] brain: lane={lane} model={kwargs['model']} "
