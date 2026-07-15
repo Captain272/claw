@@ -101,10 +101,21 @@ def _frontmost_raw():
         return None
 
 
-def _app_behind_self():
-    """The topmost NORMAL window not owned by Claw — i.e. what the user was
-    actually looking at before Claw took focus. Uses CGWindowList z-order, which
-    needs no Accessibility (it does not read titles here, only ownership)."""
+def _frontmost_via_cg():
+    """The topmost ordinary window that isn't Claw's, from CGWindowList z-order.
+
+    This is the LIVE source, and the reason the whole function exists. In the
+    packaged app the core is a DETACHED subprocess with no Cocoa run loop, and in
+    that state NSWorkspace.frontmostApplication() FREEZES at whatever was frontmost
+    when the core launched — so `_frontmost_raw()` returned "Cursor" forever, no
+    matter what the user switched to, and the AX read of that frozen pid still
+    worked, which made it look live while being completely stuck. CGWindowList is
+    a direct window-server query: it stays live in a detached process, and it needs
+    no Accessibility (owner/bounds/layer are free; only titles are gated).
+
+    Front-to-back, first ordinary non-Claw window wins — which is exactly
+    "frontmost app, skipping Claw" in one pass.
+    """
     try:
         import Quartz
     except Exception:
@@ -133,20 +144,32 @@ def _app_behind_self():
     return None
 
 
+# kept as an alias — the tests and older call sites name it this
+_app_behind_self = _frontmost_via_cg
+
+
 def active_app():
     """
     The app the user is actually looking at: {name, bundle_id, pid}, or None.
 
-    Normally the frontmost app — but when THAT is Claw itself (asking Claw about
-    your screen brings Claw to the front), it resolves to the window behind Claw
-    instead, so "what's on my screen" reports Brave/Finder/whatever, not Claw's
-    own chrome. Needs no permission.
+    LIVE window-server read FIRST (CGWindowList) — because NSWorkspace freezes in
+    the detached packaged core (see _frontmost_via_cg). NSWorkspace is only a
+    fallback, and only trusted when it is NOT Claw: a frozen "Claw" reading is
+    meaningless, but a frozen non-Claw one at least names a real app.
+
+    Either way Claw is skipped — asking Claw about your screen brings Claw to the
+    front, and reporting its own three chrome buttons is useless.
     """
+    live = _frontmost_via_cg()
+    if live is not None:
+        return live
+    # CGWindowList gave nothing (Quartz missing, or a bare desktop). Fall back to
+    # NSWorkspace, but never report a frozen "Claw" — resolve behind it if we can.
     app = _frontmost_raw()
     if app is None:
         return None
     if _is_self(app):
-        return _app_behind_self() or app   # nothing behind us -> honestly, us
+        return None          # only Claw is up, and CG saw nothing real behind it
     return app
 
 

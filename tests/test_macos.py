@@ -52,47 +52,48 @@ def test_the_platform_really_is_darwin():
 
 
 # ── REGRESSION: Claw described its OWN window ────────────────────────────────
-# Asking Claw "what's on my screen" brings Claw to the front, so the frontmost
-# app IS Claw — an Electron window that exposes nothing but close/zoom/minimise.
-# Claw read that back ("I see three window buttons"), which is useless and looks
-# broken. active_app() must skip itself and resolve to the app behind it.
-# (Pure logic — no live windows needed — so it runs on any darwin box.)
+# TWO bugs behind "Claw describes its own window":
+#   * Asking Claw about your screen brings Claw to the front — Electron exposes
+#     nothing but close/zoom/minimise, so it read those back.
+#   * Worse: in the detached packaged core, NSWorkspace.frontmostApplication()
+#     FREEZES at launch-time frontmost, so it reported "Cursor" no matter what the
+#     user switched to. active_app() must read LIVE (CGWindowList) and skip itself.
+# CGWindowList is the primary, live, self-skipping source; NSWorkspace is fallback.
 
-def test_active_app_skips_claws_own_window_and_reports_whats_behind(monkeypatch):
+def test_active_app_reads_live_from_the_window_server_first(monkeypatch):
     from core import screen
-    monkeypatch.setattr(screen, "_frontmost_raw",
-                        lambda: {"name": "Claw", "bundle_id": "com.hamhey.claw", "pid": 1})
-    monkeypatch.setattr(screen, "_app_behind_self",
+    # CGWindowList already skips self and returns the topmost real window. If it
+    # answers, NSWorkspace (which freezes in the packaged core) is never consulted.
+    monkeypatch.setattr(screen, "_frontmost_via_cg",
                         lambda: {"name": "Brave Browser", "bundle_id": "", "pid": 2})
-    app = screen.active_app()
-    assert app["name"] == "Brave Browser", "Claw must report what's BEHIND it, not itself"
-
-
-def test_dev_electron_counts_as_self_too(monkeypatch):
-    from core import screen
-    # A dev checkout runs as bare "Electron" — it must be skipped just like packaged Claw.
     monkeypatch.setattr(screen, "_frontmost_raw",
-                        lambda: {"name": "Electron", "bundle_id": "", "pid": 1})
-    monkeypatch.setattr(screen, "_app_behind_self",
-                        lambda: {"name": "Finder", "bundle_id": "com.apple.finder", "pid": 2})
+                        lambda: (_ for _ in ()).throw(AssertionError("frozen NSWorkspace must not be used when CG answers")))
+    assert screen.active_app()["name"] == "Brave Browser"
+
+
+def test_falls_back_to_nsworkspace_only_when_the_window_server_is_silent(monkeypatch):
+    from core import screen
+    # Quartz missing / bare desktop -> CG returns None -> NSWorkspace, if it names a
+    # real (non-Claw) app.
+    monkeypatch.setattr(screen, "_frontmost_via_cg", lambda: None)
+    monkeypatch.setattr(screen, "_frontmost_raw",
+                        lambda: {"name": "Finder", "bundle_id": "com.apple.finder", "pid": 3})
     assert screen.active_app()["name"] == "Finder"
 
 
-def test_when_nothing_is_behind_claw_it_honestly_reports_itself(monkeypatch):
+def test_never_reports_a_frozen_claw(monkeypatch):
     from core import screen
-    # A real desktop can have only Claw open. Better to say "Claw" than to invent
-    # an app — missing must never degrade into plausible.
+    # The exact failure: CG silent, and NSWorkspace frozen at "Claw". Reporting
+    # "Claw" would be the useless three-buttons answer — return None instead so the
+    # lane says it can't see, rather than describing itself. Missing beats plausible.
+    monkeypatch.setattr(screen, "_frontmost_via_cg", lambda: None)
     monkeypatch.setattr(screen, "_frontmost_raw",
                         lambda: {"name": "Claw", "bundle_id": "com.hamhey.claw", "pid": 1})
-    monkeypatch.setattr(screen, "_app_behind_self", lambda: None)
-    assert screen.active_app()["name"] == "Claw"
+    assert screen.active_app() is None
 
 
-def test_a_normal_frontmost_app_is_returned_unchanged(monkeypatch):
+def test_dev_electron_counts_as_self_too():
     from core import screen
-    monkeypatch.setattr(screen, "_frontmost_raw",
-                        lambda: {"name": "Safari", "bundle_id": "com.apple.Safari", "pid": 3})
-    # _app_behind_self must NOT even be consulted for a non-self app
-    monkeypatch.setattr(screen, "_app_behind_self",
-                        lambda: (_ for _ in ()).throw(AssertionError("should not run")))
-    assert screen.active_app()["name"] == "Safari"
+    assert screen._is_self({"name": "Electron", "bundle_id": ""})
+    assert screen._is_self({"name": "Claw", "bundle_id": "com.hamhey.claw"})
+    assert not screen._is_self({"name": "Cursor", "bundle_id": "com.todesktop..."})
