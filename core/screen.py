@@ -67,11 +67,24 @@ def trusted():
 
 # ── active app ────────────────────────────────────────────────────────────────
 
-def active_app():
-    """
-    The frontmost application: {name, bundle_id, pid}, or None.
-    Needs no permission — NSWorkspace is free to read.
-    """
+# Claw's OWN GUI process, by bundle id and by name. When "what's on my screen" is
+# asked, Claw's window is frontmost — the act of asking makes Claw the thing on
+# screen — and an Electron app exposes almost nothing but its three chrome
+# buttons. Reading that back ("I see close, zoom and minimise") is useless and
+# looks broken. So Claw skips itself and reports the app BEHIND it.
+_SELF_BUNDLE_IDS = {"com.hamhey.claw"}
+_SELF_NAMES = {"claw", "electron"}   # dev checkout runs as bare "Electron"
+
+
+def _is_self(app):
+    if not app:
+        return False
+    return (str(app.get("bundle_id", "")).lower() in _SELF_BUNDLE_IDS
+            or str(app.get("name", "")).strip().lower() in _SELF_NAMES)
+
+
+def _frontmost_raw():
+    """NSWorkspace's frontmost app as {name, bundle_id, pid}, or None. No skip."""
     AppKit, _ = _frameworks()
     if AppKit is None:
         return None
@@ -86,6 +99,55 @@ def active_app():
         }
     except Exception:
         return None
+
+
+def _app_behind_self():
+    """The topmost NORMAL window not owned by Claw — i.e. what the user was
+    actually looking at before Claw took focus. Uses CGWindowList z-order, which
+    needs no Accessibility (it does not read titles here, only ownership)."""
+    try:
+        import Quartz
+    except Exception:
+        return None
+    try:
+        infos = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly
+            | Quartz.kCGWindowListExcludeDesktopElements,
+            Quartz.kCGNullWindowID) or []
+    except Exception:
+        return None
+    for info in infos:  # front-to-back
+        # layer 0 == an ordinary app window; the buddy/notch/overlay and the menu
+        # bar/Dock sit on higher layers and are skipped.
+        if int(info.get("kCGWindowLayer", 1)) != 0:
+            continue
+        name = str(info.get("kCGWindowOwnerName") or "")
+        pid = int(info.get("kCGWindowOwnerPID", -1))
+        if not name or name.strip().lower() in _SELF_NAMES:
+            continue
+        # a real, sizeable window (skip 1px helper/status windows)
+        b = info.get("kCGWindowBounds") or {}
+        if float(b.get("Height", 0)) < 40 or float(b.get("Width", 0)) < 40:
+            continue
+        return {"name": name, "bundle_id": "", "pid": pid}
+    return None
+
+
+def active_app():
+    """
+    The app the user is actually looking at: {name, bundle_id, pid}, or None.
+
+    Normally the frontmost app — but when THAT is Claw itself (asking Claw about
+    your screen brings Claw to the front), it resolves to the window behind Claw
+    instead, so "what's on my screen" reports Brave/Finder/whatever, not Claw's
+    own chrome. Needs no permission.
+    """
+    app = _frontmost_raw()
+    if app is None:
+        return None
+    if _is_self(app):
+        return _app_behind_self() or app   # nothing behind us -> honestly, us
+    return app
 
 
 # ── AX plumbing ───────────────────────────────────────────────────────────────
