@@ -231,3 +231,33 @@ def test_a_summons_is_not_confused_with_ordinary_talk_about_agents():
     assert router.classify("research raft consensus and save it") == "research"
     # …and merely mentioning agents is a question, not a summons.
     assert router.classify("what did I decide about claw agents") == "recall"
+
+
+# ── REGRESSION: identical "what do you see" routed 3 different ways ───────────
+# "what do you see on the screen" missed the deixis verbs ("see" wasn't one) AND
+# the screen_triggers ("on the screen" != "on my screen"), so ONE word — "the"
+# vs "my" — sent an identical question to the BLIND fast lane, which fabricated a
+# confident screen description. Live transcript: the same question hit fast, then
+# research, then screen across three turns.
+
+def test_every_natural_look_at_my_screen_phrasing_hits_the_screen_lane():
+    for q in (
+        "what do you see on the screen",
+        "what do you see on my screen now",
+        "what do you see",
+        "what's on my screen",
+        "what is on the screen",
+        "what am I looking at",
+        "can you see my screen",
+        "look at my screen",
+        "read the screen",
+        "describe what is on screen",
+    ):
+        assert router.classify(q) == "screen", q
+
+
+def test_screen_look_rule_does_not_hijack_ordinary_questions():
+    # no screen / see / looking-at words -> must NOT be pulled into the screen lane
+    assert router.classify("what did I decide about pricing") == "recall"
+    assert router.classify("remember that rent is due on the 1st") == "capture"
+    assert router.classify("click on compose") == "point"

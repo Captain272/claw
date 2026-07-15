@@ -119,6 +119,18 @@ def classify(query):
     for trig in c.get("recall_triggers", []):
         if trig in low:
             return "recall"
+    # "LOOK AT MY SCREEN" — the most literal screen request, and it was the most
+    # fragile. "What do you see on the screen" missed the deixis verbs below ("see"
+    # wasn't one) AND the screen_triggers ("on the screen" != "on my screen"), so a
+    # single word — "the" vs "my" — routed an identical question to the BLIND fast
+    # lane, which then fabricated a confident screen description. Route every
+    # natural phrasing of "look at my screen" to the lane that can actually look.
+    # (Click/point/guide are already resolved above, so this only catches asks to
+    # SEE, not to act.)
+    if ("screen" in low and re.search(r"\b(see|look|read|show|describe|what|scan|check)\b", low)) \
+       or re.search(r"\bwhat am i looking at\b", low) \
+       or (re.search(r"\bwhat (do|can|are) you see(ing)?\b", low) and len(low.split()) <= 7):
+        return "screen"
     # DEIXIS -> screen. "Summarize that", "read that message", "what does it say"
     # are questions about what he is LOOKING AT. They matched no trigger, so they
     # fell through to the fast lane — which has no screen context and answered
