@@ -131,18 +131,24 @@ body {
    the inset top-highlight is the lit bevel; the drop shadow makes it float. This
    is applied to the tokened surfaces every page already uses, so the whole app
    becomes visionOS glass with no component markup changing. */
+/* The frost recipe. Two things I got wrong the first time:
+   - saturate(1.8) AMPLIFIED the wallpaper's colour and turned the glass muddy
+     brown over a warm wallpaper. visionOS glass DESATURATES what's behind it so
+     it stays a neutral grey on any desktop — saturate(0.7) + a brightness lift.
+   - blur(40) let the busy wallpaper read through; 64px gives the dense, calm
+     frost of the reference. */
 .bg-surface-2, .bg-surface, .bg-cream {
-  backdrop-filter: blur(40px) saturate(1.8);
-  -webkit-backdrop-filter: blur(40px) saturate(1.8);
+  backdrop-filter: blur(64px) saturate(0.7) brightness(1.08);
+  -webkit-backdrop-filter: blur(64px) saturate(0.7) brightness(1.08);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.35),   /* the lit top bevel */
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.4),    /* the lit top bevel */
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),  /* faint all-round rim */
     0 12px 40px rgba(0, 0, 0, 0.28);               /* float */
 }
 
 .bg-cream-mid {                                    /* sidebar: subtler frost */
-  backdrop-filter: blur(40px) saturate(1.8);
-  -webkit-backdrop-filter: blur(40px) saturate(1.8);
+  backdrop-filter: blur(64px) saturate(0.7) brightness(1.08);
+  -webkit-backdrop-filter: blur(64px) saturate(0.7) brightness(1.08);
 }
 
 /* White text on luminous frost over an arbitrary wallpaper needs a hair of shadow
