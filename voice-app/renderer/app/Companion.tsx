@@ -718,7 +718,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           {turns.map((t, i) => (
             <div key={i} className={`flex ${t.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className={`max-w-[80%] px-3 py-2 rounded-2xl text-[13px] leading-snug ${
-                t.role === 'user' ? 'bg-ink text-white' : 'bg-cream border border-border text-ink'}`}>
+                t.role === 'user' ? 'bg-dark text-white' : 'bg-cream border border-border text-ink'}`}>
                 {t.text}
                 {t.role === 'claw' && t.route && (
                   <span className="ml-2 text-[9px] uppercase tracking-wide text-ink-35">{t.route}</span>
@@ -794,7 +794,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
         <button
           onClick={running ? stop : start}
           className={`titlebar-no-drag w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-sm ${
-            running ? 'bg-ink text-white scale-105' : 'bg-surface-2 text-ink hover:bg-ink-07'}`}
+            running ? 'bg-dark text-white scale-105' : 'bg-surface-2 text-ink hover:bg-ink-07'}`}
           aria-label={running ? 'Stop' : 'Start'}
         >
           {running ? <StopIcon /> : <MicIcon />}
@@ -873,7 +873,7 @@ function IntegrationCard({ integration, result, busy, onYes, onSnooze, onNo, onD
             <button
               onClick={onYes}
               disabled={busy}
-              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-ink text-white text-[11.5px] font-semibold hover:opacity-90 transition-opacity duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-dark text-white text-[11.5px] font-semibold hover:opacity-90 transition-opacity duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {busy ? 'Connecting…' : 'Yes'}
             </button>

@@ -177,7 +177,7 @@ export default function History() {
                 {!isRetrying && (
                   <div className="flex items-center gap-[2px] h-[28px] opacity-[0.06] shrink-0 mr-1">
                     {[6, 14, 10, 18, 8, 16, 12, 20].map((h, i) => (
-                      <div key={i} className="w-[2.5px] rounded-sm bg-ink" style={{ height: `${h}px` }} />
+                      <div key={i} className="w-[2.5px] rounded-sm bg-dark" style={{ height: `${h}px` }} />
                     ))}
                   </div>
                 )}

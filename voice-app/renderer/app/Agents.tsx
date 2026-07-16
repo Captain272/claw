@@ -244,7 +244,7 @@ export default function Agents() {
         </div>
         <button
           onClick={() => setDraft({ ...EMPTY_DRAFT })}
-          className="px-4 py-2 rounded-full bg-ink text-white text-[12px] font-semibold shadow-sm hover:opacity-90 transition-opacity whitespace-nowrap"
+          className="px-4 py-2 rounded-full bg-dark text-white text-[12px] font-semibold shadow-sm hover:opacity-90 transition-opacity whitespace-nowrap"
         >
           New agent
         </button>
@@ -376,7 +376,7 @@ export default function Agents() {
               <button
                 onClick={handleSave}
                 disabled={!draft.name.trim() || !draft.prompt.trim() || saving}
-                className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-ink text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
+                className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-dark text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
               >
                 {saving ? 'Saving…' : draft.id ? 'Save changes' : 'Save agent'}
               </button>
@@ -482,7 +482,7 @@ export default function Agents() {
                 <button
                   onClick={() => handleRun(a)}
                   disabled={busy === a.id || a.running}
-                  className="px-3 py-1.5 rounded-full bg-ink text-white text-[11px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 rounded-full bg-dark text-white text-[11px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {a.running ? 'Running…' : 'Run now'}
                 </button>
@@ -615,7 +615,7 @@ function Toggle({
       disabled={disabled}
       aria-label={checked ? 'Disable agent' : 'Enable agent'}
       className={`w-[38px] h-[22px] rounded-full transition-all duration-200 relative shrink-0 disabled:opacity-40 ${
-        checked ? 'bg-ink' : 'bg-cream-dark'
+        checked ? 'bg-accent' : 'bg-white/[0.12]'
       }`}
     >
       <div

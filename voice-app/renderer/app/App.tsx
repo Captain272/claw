@@ -58,9 +58,9 @@ export default function App() {
       <div className="flex items-center justify-center h-screen bg-transparent">
         <div className="titlebar-drag absolute top-0 left-0 right-0 h-8" />
         <div className="flex items-center gap-2">
-          <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" />
-          <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" style={{ animationDelay: '0.15s' }} />
-          <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" style={{ animationDelay: '0.3s' }} />
+          <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" />
+          <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" style={{ animationDelay: '0.15s' }} />
+          <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" style={{ animationDelay: '0.3s' }} />
         </div>
       </div>
     )
@@ -78,7 +78,7 @@ export default function App() {
       {/* Update-ready banner */}
       {pendingUpdate && (
         <div className="absolute top-8 left-0 right-0 z-20 flex justify-center pointer-events-none">
-          <div className="pointer-events-auto mt-2 flex items-center gap-3 px-4 py-2.5 rounded-full bg-ink text-white shadow-lg border border-black/30 animate-fade-up-in">
+          <div className="pointer-events-auto mt-2 flex items-center gap-3 px-4 py-2.5 rounded-full bg-dark text-white shadow-lg border border-black/30 animate-fade-up-in">
             <span className="text-[12px] font-medium">
               <span className="font-bold">Claw {pendingUpdate}</span> ready to install.
             </span>

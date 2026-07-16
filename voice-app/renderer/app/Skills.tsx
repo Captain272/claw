@@ -218,7 +218,7 @@ export default function Skills() {
         </div>
         <button
           onClick={() => { setErr(null); setDraft(EMPTY_DRAFT); setWish(''); setSelected(null); setSheet('create') }}
-          className="titlebar-no-drag shrink-0 px-4 py-2 rounded-full bg-ink text-white text-[12px] font-semibold hover:opacity-90 transition-opacity"
+          className="titlebar-no-drag shrink-0 px-4 py-2 rounded-full bg-dark text-white text-[12px] font-semibold hover:opacity-90 transition-opacity"
         >
           Create a skill
         </button>
@@ -232,7 +232,7 @@ export default function Skills() {
 
       {/* Active summary */}
       {!loading && !offline && (
-        <div className="bg-ink rounded-[20px] mb-4 px-5 py-4 shadow-lg relative overflow-hidden">
+        <div className="bg-dark rounded-[20px] mb-4 px-5 py-4 shadow-lg relative overflow-hidden">
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(255,255,255,0.04)_0%,transparent_50%)] pointer-events-none" />
           <div className="relative flex items-center justify-between">
             <div>
@@ -256,7 +256,7 @@ export default function Skills() {
               onClick={() => setFilter(c)}
               className={`px-3 py-1.5 rounded-full text-[12px] font-semibold transition-all duration-150 border ${
                 filter === c
-                  ? 'bg-ink text-white border-ink shadow-sm'
+                  ? 'bg-dark text-white border-ink shadow-sm'
                   : 'bg-surface-2 text-ink-60 border-border hover:border-border-md hover:text-ink'
               }`}
             >
@@ -356,7 +356,7 @@ export default function Skills() {
                   className={`px-4 py-2 rounded-full text-[12px] font-semibold transition-opacity disabled:opacity-40 ${
                     selected.active
                       ? 'border border-border text-ink-60 hover:bg-cream-mid hover:border-border-md'
-                      : 'bg-ink text-white hover:opacity-90'
+                      : 'bg-dark text-white hover:opacity-90'
                   }`}
                 >
                   {selected.active ? 'Deactivate' : 'Activate Skill'}
@@ -415,7 +415,7 @@ export default function Skills() {
                   <button
                     onClick={authorIt}
                     disabled={!wish.trim() || authoring}
-                    className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-ink text-white disabled:opacity-40 hover:opacity-90 transition-opacity whitespace-nowrap"
+                    className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-dark text-white disabled:opacity-40 hover:opacity-90 transition-opacity whitespace-nowrap"
                   >
                     {authoring ? 'Writing…' : 'Draft it'}
                   </button>
@@ -443,7 +443,7 @@ export default function Skills() {
                     onClick={() => setDraft({ ...draft, category: c })}
                     className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-all ${
                       draft.category === c
-                        ? 'bg-ink text-white border-ink'
+                        ? 'bg-dark text-white border-ink'
                         : 'bg-cream-mid text-ink-60 border-border hover:border-border-md'
                     }`}
                   >
@@ -495,7 +495,7 @@ export default function Skills() {
               <button
                 onClick={save}
                 disabled={busy === 'save'}
-                className="px-4 py-2 rounded-full bg-ink text-white text-[12px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40"
+                className="px-4 py-2 rounded-full bg-dark text-white text-[12px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40"
               >
                 {busy === 'save' ? 'Saving…' : sheet === 'edit' ? 'Save changes' : 'Save & activate'}
               </button>
@@ -532,7 +532,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
     <button
       onClick={() => onChange(!checked)}
       className={`w-[38px] h-[22px] rounded-full transition-all duration-200 relative shrink-0 ${
-        checked ? 'bg-ink' : 'bg-cream-dark'
+        checked ? 'bg-dark' : 'bg-cream-dark'
       }`}
     >
       <div

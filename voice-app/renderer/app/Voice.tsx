@@ -13,7 +13,7 @@ export default function Voice({ dictationKey }: VoiceProps) {
       <p className="text-[13px] text-ink-35 mb-6">Dictate, instruct, and chain — all from your keyboard.</p>
 
       {/* Intro callout */}
-      <div className="bg-ink rounded-2xl p-6 mb-5 shadow-lg relative overflow-hidden">
+      <div className="bg-dark rounded-2xl p-6 mb-5 shadow-lg relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(255,255,255,0.04)_0%,transparent_50%)] pointer-events-none" />
         <p className="text-[13px] text-white/65 leading-relaxed relative">
           Claw works through <strong className="text-white font-bold">two physical keys</strong> on your keyboard.
@@ -149,7 +149,7 @@ function SubWorkflow({ icon, title, description, example, result }: {
 /* ─── Mode Card ─── */
 
 const ACCENT_COLORS: Record<string, { border: string; numberBg: string }> = {
-  ink: { border: 'border-l-ink', numberBg: 'bg-ink text-white' },
+  ink: { border: 'border-l-ink', numberBg: 'bg-dark text-white' },
   accent: { border: 'border-l-accent', numberBg: 'bg-accent text-white' },
   gold: { border: 'border-l-gold', numberBg: 'bg-gold text-white' },
   success: { border: 'border-l-success', numberBg: 'bg-success text-white' },
@@ -207,7 +207,7 @@ function ModeCard({
         <div className="border border-border rounded-xl overflow-hidden">
           {steps.map((step, i) => (
             <div key={i} className="flex items-start gap-3.5 px-4 py-3 border-b border-border last:border-b-0 hover:bg-cream transition-colors">
-              <div className="w-5 h-5 rounded-full bg-ink text-white text-[9px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
+              <div className="w-5 h-5 rounded-full bg-dark text-white text-[9px] font-extrabold flex items-center justify-center shrink-0 mt-0.5">
                 {i + 1}
               </div>
               <div className="text-[12px] text-ink leading-relaxed">{step}</div>

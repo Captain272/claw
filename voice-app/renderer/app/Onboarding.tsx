@@ -290,9 +290,9 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       ) : (
         <>
           <div className="flex items-center gap-2 mb-6">
-            <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" />
-            <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" style={{ animationDelay: '0.15s' }} />
-            <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" style={{ animationDelay: '0.3s' }} />
+            <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" />
+            <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" style={{ animationDelay: '0.15s' }} />
+            <div className="w-[5px] h-[5px] rounded-full bg-dark/30 animate-dot-bounce" style={{ animationDelay: '0.3s' }} />
           </div>
           {brainWaitedMs >= BRAIN_HINT_AFTER_MS && (
             <div className="px-5 py-3 rounded-xl bg-warm-soft border border-warm/15 mb-6 max-w-[400px] text-left">
@@ -466,7 +466,7 @@ function InteractionCard({
 }) {
   return (
     <div className="flex items-center gap-4 p-4 rounded-2xl border border-border bg-surface-2 text-left hover:shadow-sm transition-all duration-200">
-      <div className={`${wide ? 'px-3 min-w-[64px]' : 'w-12'} h-12 rounded-xl bg-ink flex items-center justify-center shrink-0 shadow-sm`}>
+      <div className={`${wide ? 'px-3 min-w-[64px]' : 'w-12'} h-12 rounded-xl bg-dark flex items-center justify-center shrink-0 shadow-sm`}>
         <span className="text-white font-display text-[13px] font-bold whitespace-nowrap">{keyLabel}</span>
       </div>
       <div>

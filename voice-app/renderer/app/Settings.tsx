@@ -368,7 +368,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
                   ) : (
                     <button
                       onClick={handleDownloadWhisper}
-                      className="px-3 py-1.5 rounded-full bg-ink text-white text-[11px] font-semibold hover:opacity-90 transition-opacity"
+                      className="px-3 py-1.5 rounded-full bg-dark text-white text-[11px] font-semibold hover:opacity-90 transition-opacity"
                     >
                       Download model (~75MB)
                     </button>
@@ -418,7 +418,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
             <button
               onClick={handleSaveKey}
               disabled={!groqKeyInput.trim() || keyBusy}
-              className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-ink text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity whitespace-nowrap"
+              className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-dark text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity whitespace-nowrap"
             >
               {keyBusy ? 'Checking…' : 'Save'}
             </button>
@@ -495,7 +495,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
       </div>
 
       {/* ═══ Dark Hero: Keyboard Shortcuts ═══ */}
-      <div className="bg-ink rounded-[20px] mb-3 overflow-hidden shadow-lg relative">
+      <div className="bg-dark rounded-[20px] mb-3 overflow-hidden shadow-lg relative">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_85%_15%,rgba(255,255,255,0.04)_0%,transparent_50%)] pointer-events-none" />
         <div className="px-6 pt-5">
           <div className="text-[9px] font-bold tracking-[0.12em] uppercase text-white/28 mb-1">⌨ Keyboard Shortcuts</div>
@@ -626,7 +626,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
             ) : (
               <button
                 onClick={handleDownloadWhisper}
-                className="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-ink text-white hover:opacity-90 transition-opacity"
+                className="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-dark text-white hover:opacity-90 transition-opacity"
               >
                 Download model (~75MB)
               </button>
@@ -799,7 +799,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (val: boole
     <button
       onClick={() => onChange(!checked)}
       className={`w-[38px] h-[22px] rounded-full transition-all duration-200 relative shrink-0 ${
-        checked ? 'bg-ink' : 'bg-cream-dark'
+        checked ? 'bg-accent' : 'bg-white/[0.12]'
       }`}
     >
       <div
@@ -824,7 +824,7 @@ function SegmentedControl({ options, value, onChange }: {
           onClick={() => onChange(opt.value)}
           className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all duration-120 ${
             value === opt.value
-              ? 'bg-ink text-white shadow-sm'
+              ? 'bg-dark text-white shadow-sm'
               : 'text-ink-60 hover:text-ink'
           }`}
         >
@@ -959,7 +959,7 @@ function PermissionRow({
         {(primary || secondary) && (
           <div className="flex items-center gap-2 mt-3">
             {primary && (
-              <button onClick={primary.onClick} className="px-3 py-1.5 rounded-full bg-ink text-white text-[11px] font-semibold hover:opacity-90 transition-opacity">
+              <button onClick={primary.onClick} className="px-3 py-1.5 rounded-full bg-dark text-white text-[11px] font-semibold hover:opacity-90 transition-opacity">
                 {primary.label}
               </button>
             )}
