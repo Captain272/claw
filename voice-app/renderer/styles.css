@@ -35,39 +35,46 @@
   --color-claw-error: #FF4444;
   --color-claw-warning: #FFAA33;
 
-  /* Dashboard (main window) — claw design refresh */
-  --color-cream: #F0EDE4;
-  --color-cream-mid: #E6E1D6;
-  --color-cream-dark: #D9D3C6;
-  --color-ink: #1A1714;
-  --color-ink-60: rgba(26, 23, 20, 0.60);
-  --color-ink-35: rgba(26, 23, 20, 0.35);
-  --color-ink-12: rgba(26, 23, 20, 0.12);
-  --color-ink-07: rgba(26, 23, 20, 0.07);
-  --color-surface: #FAFAF6;
-  --color-surface-2: #FFFFFF;
-  --color-accent: #E03030;
-  --color-accent-soft: rgba(224, 48, 48, 0.09);
-  --color-accent-border: rgba(224, 48, 48, 0.22);
-  --color-accent-hover: #C82828;
-  --color-gold: #C28A14;
-  --color-border: rgba(26, 23, 20, 0.09);
-  --color-border-md: rgba(26, 23, 20, 0.14);
+  /* Dashboard (main window) — GLASS.
+     The window is vibrant (desktop blurs through it), so these surfaces are
+     translucent tints over that frost, and text flips to light. The SEMANTICS
+     are unchanged — `bg-surface-2 text-ink` still means "raised panel, primary
+     text" — so all nine page components turn to glass without being touched:
+     panel goes dark-translucent, text goes light, contrast holds. */
+  --color-cream: rgba(255, 255, 255, 0.045);   /* faint glass (chat bubbles, tips) */
+  --color-cream-mid: rgba(255, 255, 255, 0.03); /* sidebar tint */
+  --color-cream-dark: rgba(255, 255, 255, 0.09);
+  --color-ink: rgba(255, 255, 255, 0.95);       /* primary text -> light */
+  --color-ink-60: rgba(255, 255, 255, 0.60);
+  --color-ink-35: rgba(255, 255, 255, 0.38);
+  --color-ink-12: rgba(255, 255, 255, 0.12);
+  --color-ink-07: rgba(255, 255, 255, 0.06);
+  --color-surface: rgba(28, 28, 32, 0.45);      /* panel glass */
+  --color-surface-2: rgba(32, 32, 37, 0.62);    /* raised card — light text reads */
+  --color-accent: #FF5C5C;                      /* brightened for dark glass */
+  --color-accent-soft: rgba(255, 92, 92, 0.13);
+  --color-accent-border: rgba(255, 92, 92, 0.30);
+  --color-accent-hover: #FF7373;
+  --color-gold: #E5B84B;
+  --color-border: rgba(255, 255, 255, 0.10);
+  --color-border-md: rgba(255, 255, 255, 0.16);
 
-  /* Semantic */
-  --color-error: #FF4444;
-  --color-error-soft: #FFF0F0;
-  --color-success: #00C896;
-  --color-success-soft: #ECFDF5;
-  --color-warm: #FF8C42;
-  --color-warm-soft: #FFF4EC;
+  /* Semantic — soft variants become dark translucent tints (were light) */
+  --color-error: #FF6B6B;
+  --color-error-soft: rgba(255, 68, 68, 0.14);
+  --color-success: #2FD9A8;
+  --color-success-soft: rgba(0, 200, 150, 0.14);
+  --color-warm: #FFA657;
+  --color-warm-soft: rgba(255, 140, 66, 0.14);
 
-  /* Backward compat aliases (mapped to new tokens) */
+  /* Backward compat aliases — --color-dark stays a real dark (bg-ink surfaces:
+     user bubbles, toasts — dark chip + white text, still correct on glass);
+     the secondary-text aliases flip to light. */
   --color-dark: #1A1714;
-  --color-dark-soft: #1A1714;
-  --color-medium: rgba(26, 23, 20, 0.60);
-  --color-subtle: rgba(26, 23, 20, 0.35);
-  --color-muted: rgba(26, 23, 20, 0.35);
+  --color-dark-soft: #232019;
+  --color-medium: rgba(255, 255, 255, 0.60);
+  --color-subtle: rgba(255, 255, 255, 0.38);
+  --color-muted: rgba(255, 255, 255, 0.38);
   --color-accent-light: #F0F0F0;
   --color-accent-glow: rgba(224, 48, 48, 0.20);
 
@@ -96,14 +103,39 @@
    BASE
 ══════════════════════════════════════════ */
 
+html, #root {
+  /* TRANSPARENT so the window's macOS vibrancy (the frosted desktop) shows
+     through. On non-mac the window's own #141416 backdrop shows instead — either
+     way the app sits on a dark base, never a bright hole. */
+  background: transparent;
+}
+
 body {
   margin: 0;
   padding: 0;
   font-family: var(--font-primary);
-  background-color: var(--color-cream);
-  color: var(--color-dark);
+  background-color: transparent;
+  color: var(--color-ink);           /* light text on the dark glass */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* The frost. Vibrancy blurs the DESKTOP behind the whole window; these give the
+   raised panels their own blur of whatever sits behind them INSIDE the window,
+   which is what reads as stacked glass. Applied to the tokened surfaces the pages
+   already use, so no component markup changes. */
+.bg-surface-2, .bg-surface, .bg-cream, .bg-cream-mid {
+  backdrop-filter: blur(24px) saturate(1.7);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7);
+}
+
+/* Respect "Reduce Transparency" (Accessibility) and non-vibrant platforms: drop
+   the glass to solid dark so nothing turns illegible against a busy wallpaper. */
+@media (prefers-reduced-transparency: reduce) {
+  html, #root, body { background: #141416; }
+  .bg-surface-2 { background: #26262b !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .bg-surface   { background: #1e1e22 !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .bg-cream, .bg-cream-mid { background: #1a1a1e !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 /* Widget + Quick Chat windows: fully transparent */

@@ -40,13 +40,22 @@ export function getWidgetWindow(): BrowserWindow | null {
 }
 
 export function createMainWindow(): BrowserWindow {
+  const isMac = process.platform === 'darwin'
   mainWindow = new BrowserWindow({
     width: 900,
     height: 640,
     minWidth: 700,
     minHeight: 500,
     show: false,
-    backgroundColor: '#FAF9F6',
+    // Real macOS glass: the desktop blurs THROUGH the window (vibrancy), and the
+    // renderer paints translucent panels on top. A transparent backgroundColor
+    // lets the vibrancy show; `visualEffectState: 'active'` keeps the blur live
+    // even when the window isn't focused, so it never flattens to grey. On
+    // non-mac there's no vibrancy — fall back to a solid dark so it's a dark app,
+    // not a transparent hole (styles.css paints the same dark under reduced
+    // transparency).
+    backgroundColor: isMac ? '#00000000' : '#141416',
+    ...(isMac ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const } : {}),
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),

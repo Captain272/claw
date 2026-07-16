@@ -55,7 +55,7 @@ export default function App() {
 
   if (view === 'loading') {
     return (
-      <div className="flex items-center justify-center h-screen bg-cream">
+      <div className="flex items-center justify-center h-screen bg-transparent">
         <div className="titlebar-drag absolute top-0 left-0 right-0 h-8" />
         <div className="flex items-center gap-2">
           <div className="w-[5px] h-[5px] rounded-full bg-ink/30 animate-dot-bounce" />
@@ -71,7 +71,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen bg-cream">
+    <div className="flex h-screen bg-transparent">
       {/* Titlebar drag region */}
       <div className="titlebar-drag absolute top-0 left-0 right-0 h-8 z-10" />
 
@@ -84,7 +84,7 @@ export default function App() {
             </span>
             <button
               onClick={() => window.electronAPI.restartToUpdate()}
-              className="text-[12px] font-semibold px-3 py-1 rounded-full bg-white text-ink hover:opacity-90 transition-opacity"
+              className="text-[12px] font-semibold px-3 py-1 rounded-full bg-white text-[#1A1714] hover:opacity-90 transition-opacity"
             >
               Restart now
             </button>
@@ -166,7 +166,7 @@ export default function App() {
               </p>
               <p className="text-[11px] text-ink-60 leading-relaxed">
                 Press{' '}
-                <kbd className="inline-flex px-1.5 py-0.5 rounded-md bg-gradient-to-b from-white to-cream-dark text-[9px] font-bold text-ink border border-border-md shadow-[0_2px_0_rgba(26,23,20,0.22),0_1px_3px_rgba(0,0,0,0.10)]">{dictationKey === 'fn' ? 'Fn' : 'Right Opt'}</kbd>
+                <kbd className="inline-flex px-1.5 py-0.5 rounded-md bg-white/[0.14] text-[9px] font-bold text-ink border border-border-md shadow-[0_1px_0_rgba(255,255,255,0.12)_inset]">{dictationKey === 'fn' ? 'Fn' : 'Right Opt'}</kbd>
                 {' '}to dictate,{' '}
                 <kbd className="inline-flex px-1.5 py-0.5 rounded-md bg-gradient-to-b from-[#2E2A25] to-ink text-[9px] font-bold text-white/90 border border-black/50 shadow-[0_2px_0_rgba(0,0,0,0.55),0_1px_3px_rgba(0,0,0,0.25)]">Caps Lock</kbd>
                 {' '}for instructions.
