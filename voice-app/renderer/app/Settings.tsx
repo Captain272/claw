@@ -368,7 +368,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
                   ) : (
                     <button
                       onClick={handleDownloadWhisper}
-                      className="px-3 py-1.5 rounded-full bg-dark text-white text-[11px] font-semibold hover:opacity-90 transition-opacity"
+                      className="px-3 py-1.5 rounded-full bg-accent text-white text-[11px] font-semibold hover:opacity-90 transition-opacity"
                     >
                       Download model (~75MB)
                     </button>
@@ -418,7 +418,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
             <button
               onClick={handleSaveKey}
               disabled={!groqKeyInput.trim() || keyBusy}
-              className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-dark text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity whitespace-nowrap"
+              className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-accent text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity whitespace-nowrap"
             >
               {keyBusy ? 'Checking…' : 'Save'}
             </button>
@@ -626,7 +626,7 @@ export default function Settings({ onDictationKeyChange }: SettingsProps = {}) {
             ) : (
               <button
                 onClick={handleDownloadWhisper}
-                className="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-dark text-white hover:opacity-90 transition-opacity"
+                className="text-[12px] font-semibold px-3 py-1.5 rounded-lg bg-accent text-white hover:opacity-90 transition-opacity"
               >
                 Download model (~75MB)
               </button>
@@ -824,7 +824,7 @@ function SegmentedControl({ options, value, onChange }: {
           onClick={() => onChange(opt.value)}
           className={`px-3 py-1.5 rounded-md text-[12px] font-medium transition-all duration-120 ${
             value === opt.value
-              ? 'bg-dark text-white shadow-sm'
+              ? 'bg-white/[0.16] text-white shadow-sm'
               : 'text-ink-60 hover:text-ink'
           }`}
         >
@@ -959,7 +959,7 @@ function PermissionRow({
         {(primary || secondary) && (
           <div className="flex items-center gap-2 mt-3">
             {primary && (
-              <button onClick={primary.onClick} className="px-3 py-1.5 rounded-full bg-dark text-white text-[11px] font-semibold hover:opacity-90 transition-opacity">
+              <button onClick={primary.onClick} className="px-3 py-1.5 rounded-full bg-accent text-white text-[11px] font-semibold hover:opacity-90 transition-opacity">
                 {primary.label}
               </button>
             )}

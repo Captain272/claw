@@ -218,7 +218,7 @@ export default function Skills() {
         </div>
         <button
           onClick={() => { setErr(null); setDraft(EMPTY_DRAFT); setWish(''); setSelected(null); setSheet('create') }}
-          className="titlebar-no-drag shrink-0 px-4 py-2 rounded-full bg-dark text-white text-[12px] font-semibold hover:opacity-90 transition-opacity"
+          className="titlebar-no-drag shrink-0 px-4 py-2 rounded-full bg-accent text-white text-[12px] font-semibold hover:opacity-90 transition-opacity"
         >
           Create a skill
         </button>
@@ -356,7 +356,7 @@ export default function Skills() {
                   className={`px-4 py-2 rounded-full text-[12px] font-semibold transition-opacity disabled:opacity-40 ${
                     selected.active
                       ? 'border border-border text-ink-60 hover:bg-cream-mid hover:border-border-md'
-                      : 'bg-dark text-white hover:opacity-90'
+                      : 'bg-accent text-white hover:opacity-90'
                   }`}
                 >
                   {selected.active ? 'Deactivate' : 'Activate Skill'}
@@ -415,7 +415,7 @@ export default function Skills() {
                   <button
                     onClick={authorIt}
                     disabled={!wish.trim() || authoring}
-                    className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-dark text-white disabled:opacity-40 hover:opacity-90 transition-opacity whitespace-nowrap"
+                    className="px-4 py-2 rounded-[10px] text-[12px] font-semibold bg-accent text-white disabled:opacity-40 hover:opacity-90 transition-opacity whitespace-nowrap"
                   >
                     {authoring ? 'Writing…' : 'Draft it'}
                   </button>
@@ -495,7 +495,7 @@ export default function Skills() {
               <button
                 onClick={save}
                 disabled={busy === 'save'}
-                className="px-4 py-2 rounded-full bg-dark text-white text-[12px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40"
+                className="px-4 py-2 rounded-full bg-accent text-white text-[12px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40"
               >
                 {busy === 'save' ? 'Saving…' : sheet === 'edit' ? 'Save changes' : 'Save & activate'}
               </button>

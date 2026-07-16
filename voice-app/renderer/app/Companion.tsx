@@ -873,7 +873,7 @@ function IntegrationCard({ integration, result, busy, onYes, onSnooze, onNo, onD
             <button
               onClick={onYes}
               disabled={busy}
-              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-dark text-white text-[11.5px] font-semibold hover:opacity-90 transition-opacity duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="titlebar-no-drag px-3.5 py-1.5 rounded-full bg-accent text-white text-[11.5px] font-semibold hover:opacity-90 transition-opacity duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {busy ? 'Connecting…' : 'Yes'}
             </button>
