@@ -2213,3 +2213,108 @@ button.bg-accent:hover, a.bg-accent:hover {
 .notch-menu__item--danger:hover { background: rgba(255,107,107,0.14); border-color: rgba(255,107,107,0.28); }
 
 @media (prefers-reduced-motion: reduce) { .notch-menu { animation: none; } }
+
+/* ══════════════════════════════════════════
+   ORB — the cursor companion (Siri-style). All motion is CSS; the
+   `.buddy--<state>` wrapper (Buddy.tsx) switches which layers animate.
+══════════════════════════════════════════ */
+.orb {
+  position: relative;
+  width: 34px; height: 34px;
+  display: grid; place-items: center;
+}
+.orb > * { position: absolute; border-radius: 999px; }
+
+/* The bright bead. A cool white-blue core with an inner sheen. */
+.orb-core {
+  width: 18px; height: 18px;
+  background:
+    radial-gradient(circle at 34% 30%, #ffffff 0%, #dfe9ff 34%, #8aa8ff 72%, #6f8cff 100%);
+  box-shadow: 0 0 10px 1px rgba(140, 170, 255, 0.75), 0 1px 3px rgba(0,0,0,0.4);
+  display: grid; place-items: center;
+  transition: transform 220ms ease, box-shadow 220ms ease, background 220ms ease;
+}
+.orb-sheen {
+  width: 7px; height: 5px; top: 3px; left: 4px;
+  background: rgba(255,255,255,0.9);
+  filter: blur(1px); border-radius: 999px;
+}
+/* Soft ambient glow behind everything. */
+.orb-glow {
+  width: 34px; height: 34px;
+  background: radial-gradient(circle, rgba(140,170,255,0.5) 0%, transparent 68%);
+  animation: orb-breathe 3.4s ease-in-out infinite;
+}
+/* Elements hidden until their state turns them on. */
+.orb-ring, .orb-ripple, .orb-orbit, .orb-dots, .orb-wave { opacity: 0; }
+
+/* ── idle: just the breathing glow ── */
+@keyframes orb-breathe {
+  0%,100% { transform: scale(0.92); opacity: 0.55; }
+  50%     { transform: scale(1.06); opacity: 0.8; }
+}
+
+/* ── listening: brighter core + an expanding pulse ring ── */
+.buddy--listening .orb-core { transform: scale(1.12); box-shadow: 0 0 16px 2px rgba(140,170,255,0.95); }
+.buddy--listening .orb-ring {
+  opacity: 1; width: 18px; height: 18px;
+  border: 1.5px solid rgba(150,180,255,0.8);
+  animation: orb-pulse 1.5s ease-out infinite;
+}
+@keyframes orb-pulse {
+  0%   { transform: scale(1); opacity: 0.8; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+
+/* ── thinking: a highlight orbits the rim + tiny dots ── */
+.buddy--thinking .orb-orbit {
+  opacity: 1; width: 26px; height: 26px;
+  border: 1.5px solid transparent;
+  border-top-color: rgba(180,200,255,0.95);
+  animation: orb-spin 0.9s linear infinite;
+}
+@keyframes orb-spin { to { transform: rotate(360deg); } }
+.buddy--thinking .orb-core { transform: scale(0.9); }
+.buddy--thinking .orb-dots {
+  opacity: 1; display: flex; gap: 2px;
+}
+.buddy--thinking .orb-dots span {
+  width: 2.5px; height: 2.5px; border-radius: 999px; background: rgba(255,255,255,0.9);
+  animation: orb-dot 1.2s ease-in-out infinite;
+}
+.buddy--thinking .orb-dots span:nth-child(2) { animation-delay: 0.15s; }
+.buddy--thinking .orb-dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes orb-dot { 0%,100% { opacity: 0.3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
+
+/* ── speaking: concentric ripples + a compact waveform in the core ── */
+.buddy--speaking .orb-core { background: radial-gradient(circle at 34% 30%, #ffffff 0%, #d7f5ea 36%, #56d9ac 78%, #2fd9a8 100%); box-shadow: 0 0 14px 2px rgba(47,217,168,0.8); }
+.buddy--speaking .orb-ripple, .buddy--speaking .orb-ripple--2 {
+  opacity: 1; width: 18px; height: 18px;
+  border: 1.5px solid rgba(90,225,185,0.7);
+  animation: orb-pulse 1.6s ease-out infinite;
+}
+.buddy--speaking .orb-ripple--2 { animation-delay: 0.8s; }
+.buddy--speaking .orb-wave {
+  opacity: 1; display: flex; align-items: center; gap: 1.5px; z-index: 2;
+}
+.buddy--speaking .orb-wave span {
+  width: 1.5px; height: 5px; border-radius: 2px; background: rgba(255,255,255,0.95);
+  animation: orb-bar 0.7s ease-in-out infinite;
+}
+.buddy--speaking .orb-wave span:nth-child(2){ animation-delay: 0.1s }
+.buddy--speaking .orb-wave span:nth-child(3){ animation-delay: 0.2s }
+.buddy--speaking .orb-wave span:nth-child(4){ animation-delay: 0.15s }
+.buddy--speaking .orb-wave span:nth-child(5){ animation-delay: 0.05s }
+@keyframes orb-bar { 0%,100% { transform: scaleY(0.5) } 50% { transform: scaleY(1.6) } }
+
+/* ── celebrating: a quick bright bloom ── */
+.buddy--celebrating .orb-core { transform: scale(1.3); box-shadow: 0 0 22px 4px rgba(160,190,255,1); }
+.buddy--celebrating .orb-glow { animation: orb-breathe 0.6s ease-in-out infinite; }
+
+/* ── error / offline: dim, drained of colour ── */
+.buddy--error .orb-core { background: radial-gradient(circle at 34% 30%, #cfcfcf 0%, #8a8a8a 70%, #6a6a6a 100%); box-shadow: 0 0 6px rgba(120,120,120,0.5); transform: scale(0.82); }
+.buddy--error .orb-glow { animation: none; opacity: 0.3; background: radial-gradient(circle, rgba(140,140,140,0.4) 0%, transparent 68%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-glow, .orb-ring, .orb-ripple, .orb-orbit, .orb-dots span, .orb-wave span { animation: none !important; }
+}

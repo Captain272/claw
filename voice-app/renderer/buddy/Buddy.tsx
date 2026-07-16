@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { BuddyState } from '../shared/types'
-import PuppyFigure from './PuppyFigure'
+import Orb from './Orb'
 
 // Buddy — the cursor companion character (window: electron/buddy.ts, #/buddy).
 //
@@ -81,7 +81,7 @@ export default function Buddy() {
       )}
 
       <div className={`buddy-char buddy--${visual}`}>
-        <PuppyFigure state={visual} />
+        <Orb state={visual} />
       </div>
     </div>
   )
