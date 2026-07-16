@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Waveform from '../widget/Waveform'
 import type { OverlayTarget } from '../shared/types'
 import { MIC_DEVICE_KEY } from './Settings'
+import { appendHistory } from './convoHistory'
 
 // In-window companion: captures the mic IN the app (so it has permission — unlike a
 // spawned helper), segments turns with energy VAD, sends each turn to the Claw brain
@@ -429,6 +430,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           const ev = JSON.parse(raw)
           if (ev.type === 'transcript') {
             setTurns((t) => [...t, { role: 'user', text: String(ev.transcript).trim() }])
+            appendHistory('user', String(ev.transcript).trim())
           } else if (ev.type === 'meta' && ev.think_ack) {
             // Think lane: speak the ack while the model works — stay in "thinking".
             enqueueSpeak(String(ev.think_ack))
@@ -526,6 +528,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     }
     setError(null)
     setTurns((t) => [...t, { role: 'user', text }])
+    appendHistory('user', text)
     setS('thinking')
     try {
       const res = await fetch(`${BRAIN}/ask`, {
@@ -557,6 +560,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       if (!reply) { setS(streamRef.current ? 'listening' : 'idle'); return }
 
       setTurns((t) => [...t, { role: 'claw', text: reply, route: data.route }])
+      appendHistory('claw', reply, data.route)
       historyRef.current.push({ role: 'user', content: text })
       historyRef.current.push({ role: 'assistant', content: data.answer || reply })
       lastReplyRef.current = reply
