@@ -41,23 +41,26 @@
      are unchanged — `bg-surface-2 text-ink` still means "raised panel, primary
      text" — so all nine page components turn to glass without being touched:
      panel goes dark-translucent, text goes light, contrast holds. */
-  --color-cream: rgba(255, 255, 255, 0.045);   /* faint glass (chat bubbles, tips) */
-  --color-cream-mid: rgba(255, 255, 255, 0.03); /* sidebar tint */
-  --color-cream-dark: rgba(255, 255, 255, 0.09);
-  --color-ink: rgba(255, 255, 255, 0.95);       /* primary text -> light */
-  --color-ink-60: rgba(255, 255, 255, 0.60);
-  --color-ink-35: rgba(255, 255, 255, 0.38);
-  --color-ink-12: rgba(255, 255, 255, 0.12);
-  --color-ink-07: rgba(255, 255, 255, 0.06);
-  --color-surface: rgba(28, 28, 32, 0.45);      /* panel glass */
-  --color-surface-2: rgba(32, 32, 37, 0.62);    /* raised card — light text reads */
-  --color-accent: #FF5C5C;                      /* brightened for dark glass */
-  --color-accent-soft: rgba(255, 92, 92, 0.13);
-  --color-accent-border: rgba(255, 92, 92, 0.30);
-  --color-accent-hover: #FF7373;
-  --color-gold: #E5B84B;
-  --color-border: rgba(255, 255, 255, 0.10);
-  --color-border-md: rgba(255, 255, 255, 0.16);
+  /* visionOS glass: LIGHT luminous tints sitting on top of the window's blur, not
+     dark slabs. The vibrancy provides a medium base; these add luminosity, so the
+     panels read as lit frosted glass and white text stays legible. */
+  --color-cream: rgba(255, 255, 255, 0.10);     /* chat bubbles, tips */
+  --color-cream-mid: rgba(255, 255, 255, 0.06); /* sidebar tint */
+  --color-cream-dark: rgba(255, 255, 255, 0.16);
+  --color-ink: #FFFFFF;                          /* pure white primary text */
+  --color-ink-60: rgba(255, 255, 255, 0.74);
+  --color-ink-35: rgba(255, 255, 255, 0.52);
+  --color-ink-12: rgba(255, 255, 255, 0.14);
+  --color-ink-07: rgba(255, 255, 255, 0.07);
+  --color-surface: rgba(255, 255, 255, 0.08);   /* panel glass */
+  --color-surface-2: rgba(255, 255, 255, 0.13); /* raised card — luminous frost */
+  --color-accent: #FF6B6B;
+  --color-accent-soft: rgba(255, 107, 107, 0.16);
+  --color-accent-border: rgba(255, 107, 107, 0.34);
+  --color-accent-hover: #FF8585;
+  --color-gold: #F0C868;
+  --color-border: rgba(255, 255, 255, 0.20);    /* brighter glass rim */
+  --color-border-md: rgba(255, 255, 255, 0.30);
 
   /* Semantic — soft variants become dark translucent tints (were light) */
   --color-error: #FF6B6B;
@@ -104,10 +107,12 @@
 ══════════════════════════════════════════ */
 
 html, #root {
-  /* TRANSPARENT so the window's macOS vibrancy (the frosted desktop) shows
-     through. On non-mac the window's own #141416 backdrop shows instead — either
-     way the app sits on a dark base, never a bright hole. */
-  background: transparent;
+  /* A FAINT dark floor over the window's vibrancy — not transparent. The room
+     still blurs through (vibrancy sits behind this), but this anchors it just
+     enough that white text stays crisp whether the Mac is in light or dark mode
+     and whatever the wallpaper. It's the difference between "glass" and "washed
+     out." Luminous frosted panels then float on top of it. */
+  background: rgba(16, 16, 20, 0.18);
 }
 
 body {
@@ -120,22 +125,41 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* The frost. Vibrancy blurs the DESKTOP behind the whole window; these give the
-   raised panels their own blur of whatever sits behind them INSIDE the window,
-   which is what reads as stacked glass. Applied to the tokened surfaces the pages
-   already use, so no component markup changes. */
-.bg-surface-2, .bg-surface, .bg-cream, .bg-cream-mid {
-  backdrop-filter: blur(24px) saturate(1.7);
-  -webkit-backdrop-filter: blur(24px) saturate(1.7);
+/* THE GLASS. What makes frosted glass read as glass isn't the blur alone — it's
+   the light catching the top edge (a bright specular rim) and a soft shadow that
+   lifts it off the surface. Heavy blur + saturation frosts the desktop behind;
+   the inset top-highlight is the lit bevel; the drop shadow makes it float. This
+   is applied to the tokened surfaces every page already uses, so the whole app
+   becomes visionOS glass with no component markup changing. */
+.bg-surface-2, .bg-surface, .bg-cream {
+  backdrop-filter: blur(40px) saturate(1.8);
+  -webkit-backdrop-filter: blur(40px) saturate(1.8);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.35),   /* the lit top bevel */
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),  /* faint all-round rim */
+    0 12px 40px rgba(0, 0, 0, 0.28);               /* float */
 }
 
+.bg-cream-mid {                                    /* sidebar: subtler frost */
+  backdrop-filter: blur(40px) saturate(1.8);
+  -webkit-backdrop-filter: blur(40px) saturate(1.8);
+}
+
+/* White text on luminous frost over an arbitrary wallpaper needs a hair of shadow
+   to stay crisp — the same trick visionOS uses so labels read over any room. */
+.text-ink, .text-white { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22); }
+
 /* Respect "Reduce Transparency" (Accessibility) and non-vibrant platforms: drop
-   the glass to solid dark so nothing turns illegible against a busy wallpaper. */
+   to solid dark so nothing turns illegible against a busy wallpaper. */
 @media (prefers-reduced-transparency: reduce) {
-  html, #root, body { background: #141416; }
-  .bg-surface-2 { background: #26262b !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .bg-surface   { background: #1e1e22 !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .bg-cream, .bg-cream-mid { background: #1a1a1e !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  html, #root, body { background: #16161a; }
+  .bg-surface-2, .bg-surface, .bg-cream, .bg-cream-mid {
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .bg-surface-2 { background: #2a2a30 !important; }
+  .bg-surface   { background: #222227 !important; }
+  .bg-cream, .bg-cream-mid { background: #1c1c21 !important; }
+  .text-ink, .text-white { text-shadow: none; }
 }
 
 /* Widget + Quick Chat windows: fully transparent */
