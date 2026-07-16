@@ -400,6 +400,22 @@ function setupIPC(): void {
     syncTrayPill()
     noteAmbientState(state)   // busy -> keep the ambient surfaces visible
   })
+
+  // The capsule menu (control-center dropdown docked under the notch).
+  ipcMain.on('notch:menu-action', (_e, id: string) => {
+    const navTabs = ['companion', 'history', 'voice', 'skills', 'agents', 'settings', 'privacy']
+    if (navTabs.includes(id)) {
+      showMainWindow()
+      getMainWindow()?.webContents.send('app:navigate', id)
+      return
+    }
+    if (id === 'open') { showMainWindow(); return }
+    if (id === 'report-bug') {
+      shell.openExternal('mailto:support@hamhey.com?subject=Claw%20bug%20report')
+      return
+    }
+    if (id === 'quit') { app.quit() }
+  })
   onPresenceModeChanged((mode) => {
     // Switching back to 'menubar' must repaint the title the tray blanked; the
     // health setter re-renders it from the tray's own pill state.

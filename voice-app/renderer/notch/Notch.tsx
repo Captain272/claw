@@ -42,8 +42,11 @@ export default function Notch() {
   // A question Claw is asking right here in the capsule (integration pitch,
   // confirmation, alert) — see NotchPrompt. null when there's nothing to answer.
   const [prompt, setPrompt] = useState<NotchPrompt | null>(null)
+  // Clicking the capsule opens a control-centre menu docked right under it.
+  const [menuOpen, setMenuOpen] = useState(false)
 
   const islandRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     document.body.classList.add('notch-body')
@@ -77,7 +80,10 @@ export default function Notch() {
   // rect would leave a dead strip of the pill click-through (or worse, keep the
   // canvas swallowing clicks next to it).
   useEffect(() => {
-    const el = islandRef.current
+    // When the menu is open the WHOLE menu must be clickable, so report its rect,
+    // not the little pill's — otherwise clicks on menu items fall through the
+    // click-through canvas to the app underneath.
+    const el = menuOpen ? menuRef.current : islandRef.current
     if (!el) return
     let raf = 0
     const deadline = performance.now() + 500
@@ -88,7 +94,12 @@ export default function Notch() {
     }
     publish()
     return () => cancelAnimationFrame(raf)
-  }, [state, offline, hover])
+  }, [state, offline, hover, menuOpen])
+
+  function runMenu(id: string) {
+    window.electronAPI?.notch?.menuAction(id)
+    setMenuOpen(false)
+  }
 
   // Offline overrides whatever the pipelines say — same rule the buddy uses.
   const visual: NotchState = offline ? 'error' : state
@@ -134,16 +145,52 @@ export default function Notch() {
     )
   }
 
+  // The docked control-centre menu — the capsule, then a glass panel hanging from
+  // it with quick actions. Same "hangs from the notch" material as the ask card.
+  if (menuOpen) {
+    return (
+      <div className="notch-root">
+        <div className="notch-pill-mini" aria-hidden>
+          <span className="notch-dot" />
+        </div>
+        <div ref={menuRef} className="notch-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+          <div className="notch-menu__head">
+            <span className={`notch-menu__status notch--${visual}`}><span className="notch-dot" /></span>
+            <span className="notch-menu__title">{offline ? 'Offline' : 'Claw'}</span>
+            <button className="notch-menu__icon" onClick={() => runMenu('settings')} title="Settings" aria-label="Settings">
+              <GearIcon />
+            </button>
+            <button className="notch-menu__icon" onClick={() => setMenuOpen(false)} title="Close" aria-label="Close">
+              <XIcon />
+            </button>
+          </div>
+
+          <p className="notch-menu__section">CLAW</p>
+          <div className="notch-menu__grid">
+            <button className="notch-menu__item" role="menuitem" onClick={() => runMenu('companion')}><MicIcon /> Companion</button>
+            <button className="notch-menu__item" role="menuitem" onClick={() => runMenu('skills')}><StarIcon /> Skills</button>
+            <button className="notch-menu__item" role="menuitem" onClick={() => runMenu('agents')}><BotIcon /> Agents</button>
+            <button className="notch-menu__item" role="menuitem" onClick={() => runMenu('history')}><ClockIcon /> History</button>
+          </div>
+
+          <p className="notch-menu__section">APP</p>
+          <button className="notch-menu__item notch-menu__item--wide" role="menuitem" onClick={() => runMenu('report-bug')}><BugIcon /> Report a bug</button>
+          <button className="notch-menu__item notch-menu__item--wide notch-menu__item--danger" role="menuitem" onClick={() => runMenu('quit')}><PowerIcon /> Quit Claw</button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="notch-root">
       <div
         ref={islandRef}
         className={`notch-island notch--${visual}${expanded ? ' is-expanded' : ''}${hover ? ' is-hover' : ''}`}
-        onClick={() => window.electronAPI?.notch?.click()}
+        onClick={() => setMenuOpen(true)}
         role="button"
         tabIndex={-1}
         aria-label={`Claw — ${LABELS[visual]}`}
-        title="Open Claw"
+        title="Claw menu"
       >
         {/* thinking: a gradient sweeps across the island */}
         {visual === 'thinking' && <span className="notch-sweep" aria-hidden />}
@@ -178,3 +225,17 @@ export default function Notch() {
     </div>
   )
 }
+
+// Minimal inline glyphs for the capsule menu (14px, currentColor).
+const I = (d: string) => () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+       strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d ? <path d={d} /> : null}</svg>
+)
+function MicIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg> }
+const StarIcon = I("M12 2.5l2.9 6 6.6.6-5 4.3 1.5 6.5L12 16.6 5.9 20l1.5-6.5-5-4.3 6.6-.6z")
+function BotIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12h.01M15 12h.01"/></svg> }
+function ClockIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> }
+function GearIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg> }
+const XIcon = I("M6 6l12 12M18 6L6 18")
+function BugIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="8" y="7" width="8" height="11" rx="4"/><path d="M8 11H4M20 11h-4M8 15H4M20 15h-4M9 7l-1-2M15 7l1-2"/></svg> }
+function PowerIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 3v9M6.5 7a8 8 0 1 0 11 0"/></svg> }

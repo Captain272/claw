@@ -52,7 +52,7 @@ const NOTCH_WIDTH = 560
 // Tall enough for a PROMPT card (title + body + value chips + actions), not just
 // the status pill. The canvas is transparent and click-through everywhere except
 // the island art itself, so the extra height costs nothing when nothing is asked.
-const NOTCH_HEIGHT = 260
+const NOTCH_HEIGHT = 420
 /** How far the island tucks UP under the menu bar / notch bottom edge. */
 const TUCK_PX = 4
 

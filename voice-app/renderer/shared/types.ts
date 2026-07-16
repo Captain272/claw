@@ -175,7 +175,11 @@ export interface ElectronAPI {
     answer: (id: string, action: string) => void
     /** Whoever asked: the user's answer came back. */
     onAnswer: (callback: (payload: { id: string; action: string }) => void) => void
+    /** Capsule menu: run a quick action (nav / report / quit). */
+    menuAction: (id: string) => void
   }
+  /** Main asks the app to switch tabs (from the capsule menu). */
+  onNavigate: (callback: (tab: string) => void) => void
   // Presence surface (notch island / menu-bar pill / buddy-only) + puppy toggle
   setPresenceMode: (mode: PresenceMode) => void
   getPresenceMode: () => Promise<string>

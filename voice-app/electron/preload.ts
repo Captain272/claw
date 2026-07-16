@@ -299,7 +299,13 @@ const electronAPI = {
     },
     onAnswer: (callback: (payload: { id: string; action: string }) => void) => {
       ipcRenderer.on('notch:answer', (_event, payload) => callback(payload))
+    },
+    menuAction: (id: string) => {
+      ipcRenderer.send('notch:menu-action', id)
     }
+  },
+  onNavigate: (callback: (tab: string) => void) => {
+    ipcRenderer.on('app:navigate', (_event, tab) => callback(tab))
   },
 
   // Presence surface — which ambient status surface is live:

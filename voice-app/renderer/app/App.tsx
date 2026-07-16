@@ -46,6 +46,12 @@ export default function App() {
       setActiveTab('companion')
       setCompanionTrigger((n) => n + 1)
     })
+
+    // The capsule menu can jump straight to a tab.
+    window.electronAPI?.onNavigate?.((tab: string) => {
+      const tabs: Tab[] = ['companion', 'history', 'voice', 'skills', 'agents', 'settings', 'privacy']
+      if (tabs.includes(tab as Tab)) setActiveTab(tab as Tab)
+    })
   }, [])
 
   function handleOnboardingComplete() {
