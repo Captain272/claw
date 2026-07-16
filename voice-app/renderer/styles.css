@@ -107,11 +107,19 @@
 ══════════════════════════════════════════ */
 
 html, #root {
-  /* A FAINT dark floor over the window's vibrancy — not transparent. The room
-     still blurs through (vibrancy sits behind this), but this anchors it just
-     enough that white text stays crisp whether the Mac is in light or dark mode
-     and whatever the wallpaper. It's the difference between "glass" and "washed
-     out." Luminous frosted panels then float on top of it. */
+  /* MUST stay transparent — every Claw window shares this stylesheet, and the
+     notch capsule, cursor buddy, overlay and widget are transparent canvases
+     where painting a background here draws a visible BOX around them. The
+     dashboard's legibility floor lives on its own body selector below. */
+  background: transparent;
+}
+
+/* The dashboard's faint dark floor — the room still blurs through the window's
+   vibrancy, but this anchors it enough that white text stays crisp on any
+   wallpaper. Scoped to the MAIN window only (the accessory windows tag their
+   body — notch-body / buddy-body / widget-body / overlay-body — so excluding
+   those keeps their canvas fully transparent, no box). */
+body:not(.notch-body):not(.buddy-body):not(.widget-body):not(.overlay-body) {
   background: rgba(16, 16, 20, 0.18);
 }
 
@@ -158,7 +166,10 @@ body {
 /* Respect "Reduce Transparency" (Accessibility) and non-vibrant platforms: drop
    to solid dark so nothing turns illegible against a busy wallpaper. */
 @media (prefers-reduced-transparency: reduce) {
-  html, #root, body { background: #16161a; }
+  /* Solid only on the MAIN window — never on the transparent accessory canvases. */
+  body:not(.notch-body):not(.buddy-body):not(.widget-body):not(.overlay-body) {
+    background: #16161a;
+  }
   .bg-surface-2, .bg-surface, .bg-cream, .bg-cream-mid {
     backdrop-filter: none; -webkit-backdrop-filter: none;
   }
