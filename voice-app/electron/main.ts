@@ -33,6 +33,7 @@ import { setupAutoUpdater, quitAndInstall } from './autoUpdater'
 import { initBuddy, stopBuddy, isBuddyEnabled, setBuddyEnabled } from './buddy'
 import { initOverlay, destroyOverlay } from './overlay'
 import { initNotch, stopNotch, getPresenceMode, onPresenceModeChanged } from './notch'
+import { startAmbientIdle, stopAmbientIdle, noteAmbientState } from './ambientIdle'
 import {
   createMainWindow,
   createWidgetWindow,
@@ -395,7 +396,10 @@ function setupIPC(): void {
   // Presence surface (see syncTrayPill above). This listener is registered AFTER
   // createTray(), and ipcMain fans out in registration order, so we get the last
   // word on the menu-bar title whenever the tray has just written one.
-  ipcMain.on('buddy:set-state', () => syncTrayPill())
+  ipcMain.on('buddy:set-state', (_e, state: string) => {
+    syncTrayPill()
+    noteAmbientState(state)   // busy -> keep the ambient surfaces visible
+  })
   onPresenceModeChanged((mode) => {
     // Switching back to 'menubar' must repaint the title the tray blanked; the
     // health setter re-renders it from the tray's own pill state.
@@ -895,6 +899,8 @@ app.whenReady().then(() => {
   // window itself is created lazily on the first highlight.
   initOverlay()
   createTray()
+  // Fade the capsule + buddy out when the mouse goes still, back on movement.
+  startAmbientIdle()
 
   // Init error logger with main window reference (must be after createMainWindow)
   initErrorLogger(getMainWindow)
@@ -981,6 +987,7 @@ app.on('before-quit', () => {
   fasterWhisperManager.stopServer()
   localLLMManager.stopServer()
   stopClawHealthPolling()
+  stopAmbientIdle()
   stopBuddy()
   stopNotch()
   destroyOverlay()
