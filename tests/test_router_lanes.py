@@ -341,3 +341,92 @@ def test_the_visible_answer_never_carries_the_summary_scaffolding(fake_llm):
     assert r["answer"].strip() == "Here is the real answer."
     # ...and the spoken line is still the one-liner the scaffolding exists to give us
     assert r["speak"].strip() == "The short version."
+
+
+# ── the type-here lane: deterministic keystrokes, never a narration ──────────
+# "type my email" used to fall to the fast lane, where a language model can only
+# emit WORDS — so it announced "typing your email now" and typed NOTHING, and
+# lifted the wrong address out of ambient context. The type lane sends the actual
+# keystrokes from the keyed profile, with no model in the loop.
+
+def test_type_here_lane_fires_the_real_keystrokes_from_the_profile(monkeypatch):
+    from core import pointer, profile_store
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value",
+                        lambda text, sensitive=False: typed.update(text=text, sensitive=sensitive) or True)
+    monkeypatch.setattr(profile_store, "has", lambda k: k == "email")
+    monkeypatch.setattr(profile_store, "get", lambda k: "abhijeeeth@gmail.com" if k == "email" else "")
+    monkeypatch.setattr(profile_store, "is_sensitive", lambda k, store=None: False)
+    r = router.answer("type my email")
+    assert_contract(r)
+    assert r["route"] == "type"
+    assert typed["text"] == "abhijeeeth@gmail.com"     # the ACTUAL keystrokes fired
+    assert "abhijeeeth@gmail.com" in r["answer"]
+
+
+def test_type_here_lane_is_deterministic_and_never_asks_a_model(monkeypatch, fake_llm):
+    from core import pointer, profile_store
+    monkeypatch.setattr(pointer, "type_value", lambda *a, **k: True)
+    monkeypatch.setattr(profile_store, "has", lambda k: True)
+    monkeypatch.setattr(profile_store, "get", lambda k: "x@y.com")
+    monkeypatch.setattr(profile_store, "is_sensitive", lambda k, store=None: False)
+    fake_llm.reply = "I AM NARRATING THAT I TYPED YOUR EMAIL"
+    r = router.answer("type my email")
+    assert r["route"] == "type"
+    assert "NARRATING" not in r["answer"]
+    assert not fake_llm.calls, "the type lane must not consult a model"
+
+
+def test_type_here_lane_types_literal_text_when_invoked(monkeypatch):
+    # bare "type X" is too ambiguous for classify() to grab (it isn't a profile
+    # reference), but when the lane IS invoked the leftover phrase is typed verbatim.
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    r = router.answer("type hello world", lane="type")
+    assert r["route"] == "type"
+    assert typed["text"] == "hello world"
+
+
+def test_type_here_lane_refuses_a_blank_profile_field(monkeypatch):
+    from core import pointer, profile_store
+    monkeypatch.setattr(pointer, "type_value",
+                        lambda *a, **k: pytest.fail("must not type when the field is blank"))
+    monkeypatch.setattr(profile_store, "has", lambda k: False)
+    r = router.answer("type my pan")
+    assert r["route"] == "type"
+    assert "don't have" in r["answer"].lower()
+
+
+def test_type_here_lane_never_echoes_a_sensitive_value(monkeypatch):
+    from core import pointer, profile_store
+    seen = {}
+    monkeypatch.setattr(pointer, "type_value",
+                        lambda text, sensitive=False: seen.update(text=text, sensitive=sensitive) or True)
+    monkeypatch.setattr(profile_store, "has", lambda k: True)
+    monkeypatch.setattr(profile_store, "get", lambda k: "ABCDE1234F")
+    monkeypatch.setattr(profile_store, "is_sensitive", lambda k, store=None: True)
+    r = router.answer("type my pan")
+    assert seen["sensitive"] is True                   # in-process CGEvents only, never argv
+    assert "ABCDE1234F" not in r["answer"]             # and never read back to the user
+
+
+# ── SUMMARY: must not leak on the STREAMING path either ──────────────────────
+# The visible-answer fix stripped SUMMARY: from the final dict, but the streaming
+# deltas were still yielded RAW — so the companion spoke the scaffolding live,
+# even split across deltas ("...done. SUMM" + "ARY: ...").
+
+def test_summary_gate_hides_the_marker_even_when_split_across_deltas():
+    g = router._SummaryGate()
+    out = "".join(g.feed(d) for d in ["The real ", "answer here. SUMM", "ARY: short bit"])
+    out += g.flush()
+    assert "SUMM" not in out and "SUMMARY" not in out
+    assert out.strip() == "The real answer here."
+
+
+def test_streaming_deltas_never_carry_the_summary_scaffolding(fake_llm):
+    fake_llm.reply = "Here is the streamed answer.\nSUMMARY: the short version."
+    deltas = [payload for kind, payload in router.answer_stream("tell me something") if kind == "delta"]
+    assert deltas, "the fast lane should have streamed something"
+    assert all("SUMMARY" not in d for d in deltas), deltas
+    assert "SUMMARY" not in "".join(deltas)

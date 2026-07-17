@@ -656,8 +656,14 @@ def speak_result(res):
 # ── the voice lane (core/router.py calls exactly this) ───────────────────────
 
 _FILL_RE = re.compile(
-    r"\b(fill (in|out|up)?\s*(this|the|my)?\s*(form|application|page|fields?|it)?"
-    r"|auto[- ]?fill|fill it in|apply (to|for) this|complete (this|the) (form|application))\b",
+    # A whole-form request. The form-noun is REQUIRED after a determiner, so
+    # "fill my email" (one focused field -> the type lane) no longer masquerades as
+    # "fill this form". Bare "fill in/out", "fill it in" and "autofill" still count.
+    r"\b(fill (in|out|up)?\s*(this|the)?\s*(form|application|page|fields?)"
+    r"|fill\s+(in|out)\b"
+    r"|fill\s+my\s+(form|application|details|info(?:rmation)?|profile|fields?)"
+    r"|auto[- ]?fill|fill it in|fill this in"
+    r"|apply (to|for) this|complete (this|the) (form|application))\b",
     re.IGNORECASE)
 
 _PROFILE_RE = re.compile(

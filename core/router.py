@@ -93,14 +93,24 @@ def classify(query):
     for trig in c.get("point_triggers", []):
         if trig in low:
             return "point"
-    if re.search(r"\btype\b.+\b(in|into)\b", low):   # "type X in/into the Y field"
-        return "point"
+    if re.search(r"\btype\b.+\b(?:in|into)\s+\S+", low):   # "type X in/into the Y field"
+        return "point"                                     # (needs a real target after in/into)
     # BARE click verbs. point_triggers only listed "click on"/"click the", so
     # "click home on the LinkedIn page" matched nothing, fell to the fast lane,
     # and Claw replied that it has no control of the mouse — denying a capability
     # it has. In a voice command a click verb is ALWAYS a point request.
     if re.search(r"\b(click|double[- ]?click|right[- ]?click|tap|press|hit)\b", low):
         return "point"
+    # TYPE-HERE. A field is already focused (the user just clicked it, or a prior
+    # point turn did) and now they want a value SENT to it: "type my email", "enter
+    # my phone", "fill my name here", "type it now", "put my github". There is no
+    # target to locate — point already owns "type X in/into the Y field" (above) —
+    # so this lane just posts keystrokes to focus. It exists because without it these
+    # fell to the fast lane, where a language model can only produce WORDS: it
+    # narrated "typing your email now" and typed nothing (and grabbed the wrong
+    # address from context). Deterministic, value from the keyed profile.
+    if _wants_type_here(low):
+        return "type"
     # "where is the home button", "locate X on the screen", "find the send button"
     # want a BOX drawn on the thing — not a paragraph describing it.
     if re.search(r"\b(where'?s|where is|where are|locate|find)\b", low) and \
@@ -420,6 +430,45 @@ def _escalate(query, history=None, reason=None, save=None):
             "escalated": True, "escalate_ack": ack, "escalate_reason": reason}
 
 
+_SUMMARY_MARK = re.compile(r"summary\s*:", re.IGNORECASE)
+
+
+class _SummaryGate:
+    """Live-stream filter that hides the trailing 'SUMMARY:' scaffolding from what
+    the user SEES and HEARS. The caller still accumulates the full text (with the
+    SUMMARY line) for _split_summary — this only gates what streams out. It holds
+    back a short tail each feed so a marker split across deltas ('SUMM' + 'ARY:')
+    is never emitted, then flush() releases the remainder if no marker ever came."""
+
+    _GUARD = 8   # len("summary:")
+
+    def __init__(self):
+        self._acc = ""
+        self._emitted = 0
+        self._done = False
+
+    def feed(self, delta):
+        if self._done:
+            return ""
+        self._acc += delta
+        m = _SUMMARY_MARK.search(self._acc)
+        if m:
+            out = self._acc[self._emitted:m.start()]
+            self._emitted, self._done = len(self._acc), True
+            return out
+        safe = max(self._emitted, len(self._acc) - self._GUARD)
+        out = self._acc[self._emitted:safe]
+        self._emitted = safe
+        return out
+
+    def flush(self):
+        if self._done or self._emitted >= len(self._acc):
+            return ""
+        out = self._acc[self._emitted:]
+        self._emitted = len(self._acc)
+        return out
+
+
 def _escalate_stream(query, history=None, reason=None, save=None):
     """
     Streaming escalation: the ack is yielded as the FIRST DELTA — and that is the
@@ -436,13 +485,19 @@ def _escalate_stream(query, history=None, reason=None, save=None):
     ack = _escalate_ack()
     yield ("delta", ack + " ")
     chunks = []
+    gate = _SummaryGate()      # the SUMMARY: line is scaffolding — never stream it
     try:
         for delta in fast.think_stream(system=_think_system(query, history, reason),
                                        user=query, history=history):
             chunks.append(delta)
-            yield ("delta", delta)
+            vis = gate.feed(delta)
+            if vis:
+                yield ("delta", vis)
     except Exception:         # includes ClaudeQuotaError
         pass
+    tail = gate.flush()
+    if tail:
+        yield ("delta", tail)
     full = "".join(chunks).strip()
     if not full:              # think lane produced nothing -> fail soft
         yield ("final", _fast_plain(query, history, save=save))
@@ -499,6 +554,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             return result
     if lane == "point":
         return _point(query, image_path)
+    if lane == "type":
+        return _type_here(query, history=history)
     if lane == "screen":
         # classify() can now pick this directly (deictic "summarize that message").
         # Without this branch it would fall through to the fast lane — which is
@@ -600,6 +657,7 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
     # quota check, so its first delta is far bigger than this window.
     probe = len(_sentinel())
     head, flushed = "", not escalates
+    gate = _SummaryGate()         # the SUMMARY: line is scaffolding — never stream it
     try:
         for delta in stream_fn(system=sys, user=query, history=history):
             if not flushed:
@@ -613,10 +671,14 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
                     return
                 flushed = True
                 chunks.append(head)
-                yield ("delta", head)
+                vis = gate.feed(head)
+                if vis:
+                    yield ("delta", vis)
                 continue
             chunks.append(delta)
-            yield ("delta", delta)
+            vis = gate.feed(delta)
+            if vis:
+                yield ("delta", vis)
     except fast.ClaudeQuotaError as e:
         if not chunks:                # nothing was emitted (head is never spoken)
             yield ("final", _quota_reply(e, route=resolved))
@@ -629,7 +691,12 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
             yield from _escalate_stream(query, history=history, reason=reason, save=save)
             return
         chunks.append(head)
-        yield ("delta", head)
+        vis = gate.feed(head)
+        if vis:
+            yield ("delta", vis)
+    tail = gate.flush()
+    if tail:
+        yield ("delta", tail)
     full = "".join(chunks).strip()
     if not full:
         if resolved == "think":
@@ -650,6 +717,126 @@ _CAPTURE_STRIP = re.compile(
 
 
 _TYPE_IN_RE = re.compile(r"\btype\s+(?:in\s+)?(?:the\s+)?(.+?)\s+(?:in|into)\s+(.+)$", re.IGNORECASE)
+
+# ── type-here lane: send keystrokes to the FOCUSED field, no locating ──────────
+#
+# Strips the command wrapper off "type/enter/fill/put …" so what's left is the
+# value (a profile reference like "my email", a deictic "it", or literal text).
+_TYPE_VERB_RE = re.compile(
+    r"^\s*(?:and\s+|now\s+|then\s+|so\s+|ok(?:ay)?\s+|just\s+|please\s+|"
+    r"can\s+you\s+|could\s+you\s+|go\s+ahead\s+and\s+|for\s+me\s+)*"
+    r"(?:type|enter|input|paste|fill|put|write)\s+(?:in\s+)?(?:it\s+)?",
+    re.IGNORECASE)
+_TYPE_TRAILING_RE = re.compile(
+    r"\s*(?:in\s+it|into\s+it|over\s+there|in\s+the\s+(?:field|box|input|bar)|"
+    r"there|here|now|for\s+me|please)\s*[.?!]*\s*$", re.IGNORECASE)
+_TYPE_DEICTIC = {"", "it", "that", "this", "in it", "it now", "that in"}
+
+
+def _wants_type_here(low):
+    """Is this 'send a value to the focused field'? Excludes 'type X in/into the
+    Y field' (point owns that) and 'fill in the form' (autofill owns that — already
+    resolved before this is called)."""
+    # a locator present -> it's a point request ("type X into the search box")
+    if re.search(r"\b(?:type|enter|input|paste)\b.*\b(?:in|into)\b.*"
+                 r"\b(field|box|input|bar|search|form)\b", low):
+        return False
+    # bare "type it" / "now type it now" / "type that in"
+    if re.search(r"^\s*(?:and\s+|now\s+|then\s+|just\s+|ok(?:ay)?\s+|please\s+)*"
+                 r"(?:type|enter|input|paste|write)\s+(?:it|that|this)\b", low):
+        return True
+    # value-bearing "type my email", "enter my phone number", "put my github"
+    if re.search(r"\b(?:type|enter|input|paste|put|write)\b\s+(?:in\s+)?"
+                 r"(?:my|the|your)\b", low):
+        return True
+    # "fill my email here", "fill it in" — autofill's form request lost above, so a
+    # bare fill with a value/deixis lands here
+    if re.search(r"\bfill\b\s+(?:in\s+)?(?:my|it|that|this)\b", low):
+        return True
+    return False
+
+
+def _type_payload(query):
+    """The value phrase, with the command wrapper stripped off both ends."""
+    s = _TYPE_VERB_RE.sub("", query.strip(), count=1)
+    s = _TYPE_TRAILING_RE.sub("", s)
+    return s.strip().strip('"').strip("'").strip()
+
+
+def _key_from_history(history):
+    """Deictic 'type it' — figure out WHAT by scanning recent turns for a profile
+    field they (or Claw) just named. Longer alias phrases only, so 'url'/'tel' noise
+    doesn't hijack it."""
+    if not history:
+        return None
+    for turn in reversed(history[-8:]):
+        txt = (turn.get("content") or "").lower()
+        best = None
+        for phrase, key in autofill._ALIAS_INDEX.items():
+            if len(phrase) >= 5 and re.search(r"\b" + re.escape(phrase) + r"\b", txt):
+                if best is None or len(phrase) > len(best[0]):
+                    best = (phrase, key)
+        if best:
+            return best[1]
+    return None
+
+
+def _type_target(payload, history):
+    """(kind, key_or_text): 'profile'+key, 'literal'+text, or 'ask'+None."""
+    low = payload.lower().strip()
+    stripped = re.sub(r"^(?:my|the|your)\s+", "", low).strip()
+    if low in _TYPE_DEICTIC or stripped in ("", "it", "that", "this"):
+        key = _key_from_history(history)
+        return ("profile", key) if key else ("ask", None)
+    key = (autofill._ALIAS_INDEX.get(autofill.norm_label(stripped))
+           or autofill._ALIAS_INDEX.get(stripped))
+    if key:
+        return ("profile", key)
+    return ("literal", payload.strip())
+
+
+def _type_here(query, history=None):
+    """Type a value into the FOCUSED field — no locating. The field was already
+    clicked (by the user or a prior point turn); this lane only sends keystrokes.
+
+    No model in the loop, on purpose: 'type my email' used to reach the fast lane,
+    where the model can only emit WORDS — so it NARRATED typing and sent nothing,
+    and pulled the wrong address out of context. Values here come from the keyed
+    profile (exact) or are typed literally. Sensitive keys go through the in-process
+    CGEvent path only (never argv), same guarantee as autofill."""
+    from . import pointer, profile_store
+    kind, target = _type_target(_type_payload(query), history)
+
+    def _msg(text):
+        return {"route": "type", "answer": text, "speak": text, "note_path": None}
+
+    if kind == "ask":
+        return _msg('What should I type? Say it like "type my email", or give me '
+                    'the exact text.')
+    if kind == "profile":
+        if not profile_store.has(target):
+            return _msg(f"I don't have your {target.replace('_', ' ')} saved, so "
+                        f"there's nothing to type.")
+        sensitive = profile_store.is_sensitive(target)
+        value, label = profile_store.get(target), target.replace("_", " ")
+    else:  # literal
+        value = target
+        if not value:
+            return _msg('There\'s nothing to type — tell me the text, or a field '
+                        'like "my email".')
+        sensitive, label = False, None
+
+    try:
+        ok = pointer.type_value(value, sensitive=sensitive)
+    except Exception as e:
+        return _msg(f"I couldn't send the keystrokes: {e}")
+    if not ok:
+        return _msg("I couldn't type that — click the field once so the cursor lands "
+                    "in it, then tell me to type.")
+    if label:
+        return _msg(f"Typed your {label} into the field." if sensitive
+                    else f"Typed your {label}: {value}")
+    return _msg(f"Typed: {value}")
 
 
 def _screen(query, image_path=None):
