@@ -753,6 +753,13 @@ def _wants_type_here(low):
     # bare fill with a value/deixis lands here
     if re.search(r"\bfill\b\s+(?:in\s+)?(?:my|it|that|this)\b", low):
         return True
+    # compose-and-type: "type a draft", "write the reply", "type the email to X",
+    # "type the reply we just wrote". A typing verb + a prose noun -> the type lane
+    # composes the content and types it. The typing verb is REQUIRED, so deictic
+    # READS like "read that message" / "summarize that email" stay with the screen lane.
+    if re.search(r"\b(?:type|write|put)\b.*\b(draft|e-?mail|email|message|reply|"
+                 r"response|letter|note|cover\s+letter)\b", low):
+        return True
     return False
 
 
@@ -781,62 +788,176 @@ def _key_from_history(history):
     return None
 
 
-def _type_target(payload, history):
-    """(kind, key_or_text): 'profile'+key, 'literal'+text, or 'ask'+None."""
-    low = payload.lower().strip()
-    stripped = re.sub(r"^(?:my|the|your)\s+", "", low).strip()
-    if low in _TYPE_DEICTIC or stripped in ("", "it", "that", "this"):
-        key = _key_from_history(history)
-        return ("profile", key) if key else ("ask", None)
-    key = (autofill._ALIAS_INDEX.get(autofill.norm_label(stripped))
-           or autofill._ALIAS_INDEX.get(stripped))
-    if key:
-        return ("profile", key)
-    return ("literal", payload.strip())
+def _direct_profile_key(payload):
+    """The profile key a payload names OUTRIGHT ('my email' -> email), or None.
+    No history lookup — this is the explicit case, kept apart from the deictic one."""
+    stripped = re.sub(r"^(?:my|the|your)\s+", "", payload.lower().strip()).strip()
+    if not stripped or stripped in ("it", "that", "this"):
+        return None
+    return (autofill._ALIAS_INDEX.get(autofill.norm_label(stripped))
+            or autofill._ALIAS_INDEX.get(stripped))
+
+
+# A request to COMPOSE prose, not to type a value: "type a draft", "write the reply".
+_COMPOSE_NOUN_RE = re.compile(
+    r"\b(draft|e-?mails?|messages?|msg|repl(?:y|ies)|responses?|letters?|notes?|"
+    r"paragraphs?|cover\s+letters?|blurb|dm)\b", re.IGNORECASE)
+# A reference back to something Claw already composed: "the draft we just thought of".
+_PRIOR_COMPOSITION_RE = re.compile(
+    r"\b(?:we|you)\s+(?:just\s+)?(?:thought\s+of|came\s+up\s+with|discussed|wrote|"
+    r"drafted|made|said|talked\s+about)\b"
+    r"|\bthat\s+(?:draft|email|e-?mail|message|reply|response|one)\b"
+    r"|\bthe\s+(?:draft|email|e-?mail|message|reply|response)\s+(?:we|you|from|above)\b",
+    re.IGNORECASE)
+# Explicit dictation of exact characters: 'type the following: …' or type "…".
+_EXPLICIT_LITERAL_RE = re.compile(
+    r"\btype\s+(?:in\s+)?(?:the\s+following|the\s+text|this)\s*[:\-]\s*(.+)$",
+    re.IGNORECASE)
+_QUOTED_LITERAL_RE = re.compile(r'\btype\s+(?:in\s+)?["“](.+?)["”]\s*$',
+                                re.IGNORECASE)
+
+_COMPOSE_INSTRUCTION = (
+    "\n\nYou are drafting text that will be typed VERBATIM into whatever field the "
+    "user has focused — usually an email body or a form box. Output ONLY the exact "
+    "text to type: no preamble, no 'Here's the draft', no closing remark, no markdown, "
+    "no surrounding quotes, and no bracketed placeholders like [Your Name] — use his "
+    "real name and details when you have them. Do NOT include a Subject: line unless "
+    "he explicitly asks for a subject. Keep it natural and concise."
+)
+
+
+def _explicit_literal(query):
+    """The exact text when the user DICTATED it ('type the following: …'), else None."""
+    m = _QUOTED_LITERAL_RE.search(query) or _EXPLICIT_LITERAL_RE.search(query)
+    return m.group(1).strip() if m else None
+
+
+def _strip_preamble(text):
+    """Peel a wrapper off a reused draft: a leading 'Here's the draft:' and a trailing
+    'That's the draft…' aside, so only the message itself gets typed."""
+    t = text.strip()
+    t = re.sub(r"^\s*(?:sure[,!.]?\s*)?(?:here'?s|here\s+is|okay[,!.]?\s*)[^:\n]*"
+               r"(?:draft|reply|email|e-?mail|message|response)[^:\n]*:\s*", "",
+               t, flags=re.IGNORECASE)
+    t = re.sub(r"\n+\s*(?:---+\s*)?(?:that'?s\s+the\s+draft|copy\s+it\s+in|let\s+me\s+"
+               r"know|feel\s+free|adjust\s+the).*$", "", t,
+               flags=re.IGNORECASE | re.DOTALL)
+    return t.strip()
+
+
+def _last_composed(history):
+    """The most recent thing Claw actually WROTE for him (a draft/reply), or None."""
+    if not history:
+        return None
+    for turn in reversed(history):
+        if turn.get("role") not in ("assistant", "claw"):
+            continue
+        txt = (turn.get("content") or "").strip()
+        if len(txt) >= 80 or re.search(r"\b(?:Subject:|Dear |Hi |Hello |Best,|Regards)",
+                                       txt):
+            return _strip_preamble(txt)
+    return None
 
 
 def _type_here(query, history=None):
-    """Type a value into the FOCUSED field — no locating. The field was already
-    clicked (by the user or a prior point turn); this lane only sends keystrokes.
+    """Send a value to the FOCUSED field — no locating. The field was already clicked
+    (by the user or a prior point turn); this lane only sends keystrokes.
 
-    No model in the loop, on purpose: 'type my email' used to reach the fast lane,
-    where the model can only emit WORDS — so it NARRATED typing and sent nothing,
-    and pulled the wrong address out of context. Values here come from the keyed
-    profile (exact) or are typed literally. Sensitive keys go through the in-process
-    CGEvent path only (never argv), same guarantee as autofill."""
+    Four intents, in priority order:
+      1. dictated literal  — 'type the following: …' / type "…"  -> typed verbatim
+      2. profile value     — 'type my email'                     -> exact, from the store
+      3. compose-and-type  — 'type a draft to X' / 'type the reply we wrote'
+                             -> the CONTENT is composed (or the earlier draft reused)
+                                and typed; NOT the command sentence
+      4. deictic value     — 'type it' after naming a field      -> that value
+
+    (3) exists because 'type the draft for a hiring manager' used to be typed word for
+    word — the command itself landed in the compose box. And a plain command is never
+    typed verbatim: without an explicit 'type the following', an unmatched phrase asks
+    for clarification rather than dumping the spoken sentence into the field."""
     from . import pointer, profile_store
-    kind, target = _type_target(_type_payload(query), history)
+    payload = _type_payload(query)
+    low = query.lower()
 
     def _msg(text):
         return {"route": "type", "answer": text, "speak": text, "note_path": None}
 
-    if kind == "ask":
-        return _msg('What should I type? Say it like "type my email", or give me '
-                    'the exact text.')
-    if kind == "profile":
-        if not profile_store.has(target):
-            return _msg(f"I don't have your {target.replace('_', ' ')} saved, so "
-                        f"there's nothing to type.")
-        sensitive = profile_store.is_sensitive(target)
-        value, label = profile_store.get(target), target.replace("_", " ")
-    else:  # literal
-        value = target
+    def _do_type(value, sensitive=False, label=None, preview=None):
         if not value:
-            return _msg('There\'s nothing to type — tell me the text, or a field '
-                        'like "my email".')
-        sensitive, label = False, None
+            return _msg("There was nothing to type.")
+        try:
+            ok = pointer.type_value(value, sensitive=sensitive)
+        except Exception as e:
+            return _msg(f"I couldn't send the keystrokes: {e}")
+        if not ok:
+            return _msg("I couldn't type that — click the field once so the cursor "
+                        "lands in it, then tell me to type.")
+        if label:
+            return _msg(f"Typed your {label} into the field." if sensitive
+                        else f"Typed your {label}: {value}")
+        shown = preview if preview is not None else value
+        return (_msg(f"Typed it in: {shown}") if len(shown) <= 120
+                else _msg(f"Typed it in — {len(value)} characters."))
 
-    try:
-        ok = pointer.type_value(value, sensitive=sensitive)
-    except Exception as e:
-        return _msg(f"I couldn't send the keystrokes: {e}")
-    if not ok:
-        return _msg("I couldn't type that — click the field once so the cursor lands "
-                    "in it, then tell me to type.")
-    if label:
-        return _msg(f"Typed your {label} into the field." if sensitive
-                    else f"Typed your {label}: {value}")
-    return _msg(f"Typed: {value}")
+    # 1. exact dictation
+    lit = _explicit_literal(query)
+    if lit is not None:
+        return _do_type(lit)
+
+    # 2. a saved profile value, named outright ('type my email')
+    key = _direct_profile_key(payload)
+    if key:
+        if not profile_store.has(key):
+            return _msg(f"I don't have your {key.replace('_', ' ')} saved, so there's "
+                        f"nothing to type.")
+        return _do_type(profile_store.get(key),
+                        sensitive=profile_store.is_sensitive(key),
+                        label=key.replace("_", " "))
+
+    # 3. compose prose (or reuse a draft we already wrote) and type THAT
+    if _COMPOSE_NOUN_RE.search(payload) or _PRIOR_COMPOSITION_RE.search(low):
+        return _compose_and_type(query, history, _do_type, _msg)
+
+    # 4. deictic 'type it' -> a value named earlier in the conversation
+    stripped = re.sub(r"^(?:my|the|your)\s+", "", payload.lower()).strip()
+    if payload.lower() in _TYPE_DEICTIC or stripped in ("", "it", "that", "this"):
+        key = _key_from_history(history)
+        if key and profile_store.has(key):
+            return _do_type(profile_store.get(key),
+                            sensitive=profile_store.is_sensitive(key),
+                            label=key.replace("_", " "))
+        return _msg('What should I type? Say "type my email" for a saved value, '
+                    '"draft a reply and type it" to compose, or "type the following: …" '
+                    'to dictate exact text.')
+
+    # An unmatched phrase is almost always a mis-heard command — refuse to type it
+    # verbatim (that is how the command sentence ended up in the compose box).
+    return _msg('I won\'t type that verbatim in case it\'s a command. Say "type the '
+                'following: …" to dictate exact text, "type my email" for a saved '
+                'value, or "draft … and type it" to compose.')
+
+
+def _compose_and_type(query, history, _do_type, _msg):
+    """Compose the actual text (fresh, or reuse the last draft when he's pointing back
+    at it) and type it into the focused field. The model returns ONLY the text to type
+    — the persona/profile seed rides along so the draft uses his real name and details."""
+    reuse = _last_composed(history) if _PRIOR_COMPOSITION_RE.search(query.lower()) else None
+    if reuse:
+        content = reuse
+    else:
+        try:
+            content = fast.chat(system=context.system_prompt(query) + _COMPOSE_INSTRUCTION,
+                                user=query, history=history)
+        except fast.ClaudeQuotaError as e:
+            return _quota_reply(e, route="type")
+        except Exception:
+            return _msg("I couldn't compose that just now — try again in a moment.")
+        content = _strip_preamble(_visible(content or ""))
+    content = (content or "").strip()
+    if not content:
+        return _msg("I didn't have anything to type — tell me what it should say.")
+    preview = content if len(content) <= 100 else content[:97] + "…"
+    return _do_type(content, preview=preview)
 
 
 def _screen(query, image_path=None):
@@ -1216,8 +1337,20 @@ def _visible(text):
     the scaffolding shipped in every written reply and, on the streaming path, got
     read out loud: "…clicking the capture button. SUMMARY: Clicking the capture
     button." The user reported it three times. One helper, one place to get it right.
+
+    Also strips a LEAKED escalation sentinel. Normally 'NEED_TOOLS: …' IS the whole
+    reply and triggers escalation, but the fast model sometimes buries it mid-answer
+    ("Let me click it. NEED_TOOLS: click Compose") where escalation never fires — and
+    it would otherwise ship verbatim, which the user saw happen.
     """
-    return _split_summary(text)[0]
+    return _strip_sentinel(_split_summary(text)[0])
+
+
+def _strip_sentinel(text):
+    """Remove a leaked escalation sentinel line ('NEED_TOOLS: …') from visible text."""
+    out = re.sub(re.escape(_sentinel()) + r"\s*:?.*$", "", text,
+                 flags=re.IGNORECASE | re.MULTILINE)
+    return out.strip()
 
 
 def _split_summary(text):

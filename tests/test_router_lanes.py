@@ -377,15 +377,59 @@ def test_type_here_lane_is_deterministic_and_never_asks_a_model(monkeypatch, fak
     assert not fake_llm.calls, "the type lane must not consult a model"
 
 
-def test_type_here_lane_types_literal_text_when_invoked(monkeypatch):
-    # bare "type X" is too ambiguous for classify() to grab (it isn't a profile
-    # reference), but when the lane IS invoked the leftover phrase is typed verbatim.
+def test_type_here_lane_types_only_explicitly_dictated_literals(monkeypatch):
+    # A bare "type X" command is NOT typed verbatim (that dumped the command sentence
+    # into the compose box). Exact text must be dictated: "type the following: …".
     from core import pointer
     typed = {}
     monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
-    r = router.answer("type hello world", lane="type")
+    r = router.answer("type the following: hello world", lane="type")
     assert r["route"] == "type"
     assert typed["text"] == "hello world"
+
+
+def test_type_here_lane_refuses_to_type_a_command_verbatim(monkeypatch):
+    from core import pointer
+    monkeypatch.setattr(pointer, "type_value",
+                        lambda *a, **k: pytest.fail("a mis-heard command must not be typed"))
+    r = router.answer("type go to the next page and click submit", lane="type")
+    assert r["route"] == "type"
+    assert "verbatim" in r["answer"].lower()
+
+
+def test_type_lane_composes_a_draft_and_types_the_content_not_the_command(monkeypatch, fake_llm):
+    # "type a draft to a hiring manager" must COMPOSE and type the message — the bug
+    # was that the command sentence itself got typed into the field.
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    fake_llm.reply = "Hi, I'd love to learn about open engineering roles at your company."
+    r = router.answer("type a draft email to a hiring manager", lane="type")
+    assert r["route"] == "type"
+    assert typed["text"] == "Hi, I'd love to learn about open engineering roles at your company."
+    assert "draft" not in typed["text"].lower()          # the command word never lands
+
+
+def test_type_lane_reuses_the_draft_it_already_wrote(monkeypatch):
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    history = [
+        {"role": "user", "content": "draft a reply to Kunal"},
+        {"role": "assistant", "content": "Hi Kunal, we're unable to see the project in "
+         "our dashboard. Could you check access on your end? Happy to hop on a call."},
+    ]
+    r = router.answer("type the draft that we just thought of", lane="type", history=history)
+    assert r["route"] == "type"
+    assert typed["text"].startswith("Hi Kunal, we're unable to see the project")
+
+
+def test_visible_strips_a_leaked_escalation_sentinel(fake_llm):
+    # NEED_TOOLS buried mid-reply (escalation didn't fire) must not reach the user.
+    fake_llm.reply = "Let me click it. NEED_TOOLS: click the Compose button in Gmail"
+    r = router.answer("I guess you only pointed at it")
+    assert "NEED_TOOLS" not in r["answer"]
+    assert r["answer"].strip() == "Let me click it."
 
 
 def test_type_here_lane_refuses_a_blank_profile_field(monkeypatch):
