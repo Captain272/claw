@@ -474,3 +474,31 @@ def test_streaming_deltas_never_carry_the_summary_scaffolding(fake_llm):
     assert deltas, "the fast lane should have streamed something"
     assert all("SUMMARY" not in d for d in deltas), deltas
     assert "SUMMARY" not in "".join(deltas)
+
+
+def test_type_it_after_a_draft_types_that_draft(monkeypatch):
+    # The transcript: Claw drafted an email, he said "just type it" — and it must
+    # type the DRAFT, not go hunting for a profile field.
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    history = [
+        {"role": "user", "content": "draft an intro email for a founding engineer role"},
+        {"role": "assistant", "content": "Hi, I'm Abhijeeth, a full-stack engineer who "
+         "ships fast and owns things end to end. I'd love to talk about the Founding "
+         "Engineer role and how I can help in the 0-to-1 phase."},
+    ]
+    r = router.answer("can you just type it", lane="type", history=history)
+    assert r["route"] == "type"
+    assert typed["text"].startswith("Hi, I'm Abhijeeth")
+
+
+def test_start_typing_reuses_the_draft_too(monkeypatch):
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    history = [{"role": "assistant", "content": "Dear hiring team, I'm writing to express "
+               "my interest in the role. I bring hands-on experience across the stack."}]
+    r = router.answer("just start typing", lane="type", history=history)
+    assert r["route"] == "type"
+    assert typed["text"].startswith("Dear hiring team")

@@ -45,6 +45,7 @@ import os
 import re
 import sys
 import threading
+from logging.handlers import RotatingFileHandler
 
 _PREFIX = "[claw] "
 _CONFIGURED = False
@@ -351,6 +352,24 @@ def configure(force=False):
     handler.addFilter(RedactingFilter())          # belt: on the handler
     logger.addFilter(RedactingFilter())           # braces: on the logger
     logger.addHandler(handler)
+
+    # A DURABLE log file the user can actually open. stdout goes wherever the
+    # launcher points it — the Electron console, a login-item's void, a terminal —
+    # so "what actually happened?" had no answer on a packaged build. This file is
+    # owned by the core itself, so it exists no matter who started it. Same redaction
+    # (a leak in a file is a real one) and rotation so it can't grow without bound.
+    try:
+        logdir = os.path.expanduser(os.environ.get("CLAW_LOG_DIR", "~/.claw/logs"))
+        os.makedirs(logdir, exist_ok=True)
+        fh = RotatingFileHandler(os.path.join(logdir, "core.log"),
+                                 maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        fh.setFormatter(
+            JsonFormatter() if os.environ.get("CLAW_LOG_JSON") else ClawFormatter())
+        fh.addFilter(RedactingFilter())
+        logger.addHandler(fh)
+    except Exception:
+        pass   # file logging is best-effort — never break the core over a log path
+
     logger.setLevel(_level())
     logger.propagate = False                      # no duplicate lines via root
     _CONFIGURED = True

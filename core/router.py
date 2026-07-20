@@ -45,6 +45,9 @@ import re
 from . import (agents, autofill, brain, config, context, fast, jobs, memory,
                profile,
                skills, think)
+from .log import get_logger
+
+log = get_logger(__name__)
 
 _SAVE_INTENT = re.compile(
     r"\b(research|look up|find out|save this|remember|note that|write.*note|dig into)\b",
@@ -521,6 +524,7 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
     `lane`       -> force a lane, bypassing classify() (wake mode's "claw agent …").
     """
     forced, lane = lane is not None, (lane or classify(query))
+    log.info("answer: lane=%s forced=%s q=%r", lane, forced, query[:100])
 
     # AUTHORING COMMANDS, checked first. "Make a skill that …" / "Save an agent
     # that …" are instructions to WRITE something to disk; every other lane would
@@ -741,9 +745,13 @@ def _wants_type_here(low):
     if re.search(r"\b(?:type|enter|input|paste)\b.*\b(?:in|into)\b.*"
                  r"\b(field|box|input|bar|search|form)\b", low):
         return False
-    # bare "type it" / "now type it now" / "type that in"
-    if re.search(r"^\s*(?:and\s+|now\s+|then\s+|just\s+|ok(?:ay)?\s+|please\s+)*"
-                 r"(?:type|enter|input|paste|write)\s+(?:it|that|this)\b", low):
+    # "type it" / "just type it" / "uh yeah can you type it" — deictic, non-anchored
+    # so voice filler ("uh yeah", "can you") in front doesn't defeat it. A locator was
+    # already ruled out above, so this can't steal "type it into the box".
+    if re.search(r"\b(?:type|paste|enter)\s+(?:it|that|this)\b", low):
+        return True
+    # "start typing" / "begin writing" / "just start typing" — continue-typing intent
+    if re.search(r"\b(?:start|begin)\s+(?:typing|writing)\b", low):
         return True
     # value-bearing "type my email", "enter my phone number", "put my github"
     if re.search(r"\b(?:type|enter|input|paste|put|write)\b\s+(?:in\s+)?"
@@ -888,7 +896,11 @@ def _type_here(query, history=None):
         try:
             ok = pointer.type_value(value, sensitive=sensitive)
         except Exception as e:
+            log.warning("type: keystroke send raised: %s", e)
             return _msg(f"I couldn't send the keystrokes: {e}")
+        # never log the value itself — length + sensitivity is enough to diagnose
+        log.info("type: sent %d chars (sensitive=%s label=%s) ok=%s",
+                 len(value), sensitive, label, ok)
         if not ok:
             return _msg("I couldn't type that — click the field once so the cursor "
                         "lands in it, then tell me to type.")
@@ -918,17 +930,24 @@ def _type_here(query, history=None):
     if _COMPOSE_NOUN_RE.search(payload) or _PRIOR_COMPOSITION_RE.search(low):
         return _compose_and_type(query, history, _do_type, _msg)
 
-    # 4. deictic 'type it' -> a value named earlier in the conversation
+    # 4. deictic 'type it' / 'start typing' -> whatever we were just about to type.
+    # FIRST a draft Claw just wrote (the transcript case: it drafted an email, he said
+    # "just type it"), THEN a value named earlier in the conversation.
     stripped = re.sub(r"^(?:my|the|your)\s+", "", payload.lower()).strip()
-    if payload.lower() in _TYPE_DEICTIC or stripped in ("", "it", "that", "this"):
+    deictic = (payload.lower() in _TYPE_DEICTIC or stripped in ("", "it", "that", "this")
+               or re.search(r"\b(?:start|begin)\s+(?:typing|writing)\b", low))
+    if deictic:
+        draft = _last_composed(history)
+        if draft:
+            preview = draft if len(draft) <= 100 else draft[:97] + "…"
+            return _do_type(draft, preview=preview)
         key = _key_from_history(history)
         if key and profile_store.has(key):
             return _do_type(profile_store.get(key),
                             sensitive=profile_store.is_sensitive(key),
                             label=key.replace("_", " "))
-        return _msg('What should I type? Say "type my email" for a saved value, '
-                    '"draft a reply and type it" to compose, or "type the following: …" '
-                    'to dictate exact text.')
+        return _msg('I don\'t have anything queued to type. Say "type my email" for a '
+                    'saved value, or "draft a reply" first and then "type it".')
 
     # An unmatched phrase is almost always a mis-heard command — refuse to type it
     # verbatim (that is how the command sentence ended up in the compose box).
@@ -1045,6 +1064,15 @@ def _point(query, image_path=None):
             msg = f"Screen control isn't ready: {err}"
         return _with_targets(
             {"route": "point", "answer": msg, "speak": msg, "note_path": None}, [])
+    # The helper posted the event but reported a non-zero code — don't claim a click
+    # that may not have landed (that mismatch is exactly what the user hit).
+    if r.get("actuation_failed"):
+        msg = (f"I found {r['label']} and moved to it, but the click didn't register "
+               f"cleanly — try once more, or click it yourself.")
+        t = {k: r[k] for k in ("x", "y", "w", "h", "label", "kind") if k in r}
+        return _with_targets(
+            {"route": "point", "answer": msg, "speak": msg, "note_path": None,
+             "target": r}, [t])
     verb = {"move": "pointing at", "click": "clicked", "doubleclick": "double-clicked"}.get(
         r["action"].split("+")[0], "acted on")
     spoken = f"{verb} {r['label']}" + (" and typed that in." if "type" in r["action"] else ".")

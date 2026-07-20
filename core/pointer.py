@@ -32,6 +32,9 @@ import tempfile
 import time
 
 from . import config, fast, screen
+from .log import get_logger
+
+log = get_logger(__name__)
 
 # ── the compiled Swift helper that moves/clicks/types under Accessibility ─────
 #
@@ -465,31 +468,50 @@ def point_to(instruction, image_path=None, click=False, double=False, type_text=
     Returns {found, x, y, w?, h?, label, kind, action} — w/h present on an AX hit.
     The actuation path (mouse-controller) is unchanged; only the locating got smarter.
     """
+    log.info("point: locate %r (click=%s double=%s type=%s)",
+             instruction, click, double, bool(type_text))
     # AX needs no screenshot, so try it BEFORE paying for a capture + vision call.
     hits = ax_targets(instruction, max_n=1)
+    method = "ax"
     if not hits:
         image_path = image_path or screenshot()
         if not image_path:
+            log.warning("point: no AX match and no screenshot for %r "
+                        "(Screen Recording not granted?)", instruction)
             return {"found": False, "error": "no screenshot (grant Screen Recording)"}
+        method = "vision"
         try:
             hits = vision_targets(instruction, image_path)
         except Exception as e:
+            log.warning("point: vision lookup failed for %r: %s", instruction, e)
             return {"found": False, "error": str(e)}
     if not hits:
+        log.info("point: no target for %r (method=%s)", instruction, method)
         return {"found": False, "error": "target not found on screen"}
 
     t = hits[0]
-    if double:
-        _run("doubleclick", t["x"], t["y"]); action = "doubleclick"
-    elif click:
-        _run("click", t["x"], t["y"]); action = "click"
-    else:
-        _run("move", t["x"], t["y"]); action = "move"
+    verb = "doubleclick" if double else "click" if click else "move"
+    rc = _run(verb, t["x"], t["y"]).returncode
+    action = verb
+    # The actuation return code used to be DISCARDED — so a click the helper failed
+    # to post still reported success ("it said clicking but it did not"). Now we log
+    # exactly where and how we clicked, and flag a non-zero rc so the caller can say
+    # so instead of claiming a click that never landed.
+    log.info("point: %s at (%d,%d) label=%r method=%s rc=%d",
+             action, t["x"], t["y"], t.get("label", ""), method, rc)
     if type_text:
-        _run("type", type_text); action += "+type"
+        trc = _run("type", type_text).returncode
+        action += "+type"
+        log.info("point: typed %d chars via helper at (%d,%d) rc=%d",
+                 len(type_text), t["x"], t["y"], trc)
+        rc = rc or trc
 
     out = {"found": True, "x": t["x"], "y": t["y"], "label": t.get("label", ""),
            "kind": t.get("kind", "vision"), "action": action}
+    if rc != 0:
+        out["actuation_failed"] = True
+        log.warning("point: actuation rc=%d for %r — the click may not have registered",
+                    rc, instruction)
     if t.get("w") and t.get("h"):
         out["w"], out["h"] = t["w"], t["h"]
     return out
