@@ -389,12 +389,41 @@ def test_type_here_lane_types_only_explicitly_dictated_literals(monkeypatch):
 
 
 def test_type_here_lane_refuses_to_type_a_command_verbatim(monkeypatch):
-    from core import pointer
+    from core import pointer, screen
+    monkeypatch.setattr(screen, "active_app", lambda: "Safari")   # not an editor
     monkeypatch.setattr(pointer, "type_value",
                         lambda *a, **k: pytest.fail("a mis-heard command must not be typed"))
     r = router.answer("type go to the next page and click submit", lane="type")
     assert r["route"] == "type"
     assert "verbatim" in r["answer"].lower()
+
+
+def test_type_in_an_editor_writes_composed_code_into_focus(monkeypatch, fake_llm):
+    # "type the answer of finding palindrome in Python" in Cursor: the "in Python" the
+    # parser split off as a target is content; the editor is already focused. Compose
+    # and type into focus — no locate, no click, no screenshot needed.
+    from core import pointer, screen
+    monkeypatch.setattr(screen, "active_app", lambda: "Cursor")
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    monkeypatch.setattr(pointer, "point_to", lambda *a, **k: pytest.fail("must not locate/click in an editor"))
+    fake_llm.reply = "def is_palindrome(s):\n    return s == s[::-1]"
+    r = router.answer("type the answer of finding palindrome in Python")
+    assert r["route"] == "point"
+    assert typed["text"].startswith("def is_palindrome")
+
+
+def test_type_a_description_in_an_editor_composes_via_type_lane(monkeypatch, fake_llm):
+    # no "in/into", so this reaches the type lane — in an editor it composes instead
+    # of refusing as a mis-heard command.
+    from core import pointer, screen
+    monkeypatch.setattr(screen, "active_app", lambda: "Cursor")
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    fake_llm.reply = "def is_palindrome(s): return s == s[::-1]"
+    r = router.answer("type the palindrome solution")
+    assert r["route"] == "type"
+    assert typed["text"].startswith("def is_palindrome")
 
 
 def test_type_lane_composes_a_draft_and_types_the_content_not_the_command(monkeypatch, fake_llm):
@@ -536,7 +565,8 @@ def test_type_into_editor_strips_code_fences(monkeypatch, fake_llm):
 
 def test_type_literal_into_a_real_field_still_clicks_and_types(monkeypatch, fake_llm):
     # a genuine field target ("into the search box") keeps the locate-and-click path
-    from core import pointer
+    from core import pointer, screen
+    monkeypatch.setattr(screen, "active_app", lambda: "Safari")   # not an editor
     calls = {}
     monkeypatch.setattr(pointer, "point_to",
                         lambda instruction, **k: calls.update(instruction=instruction, type_text=k.get("type_text")) or

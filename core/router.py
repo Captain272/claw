@@ -949,8 +949,15 @@ def _type_here(query, history=None):
         return _msg('I don\'t have anything queued to type. Say "type my email" for a '
                     'saved value, or "draft a reply" first and then "type it".')
 
-    # An unmatched phrase is almost always a mis-heard command — refuse to type it
-    # verbatim (that is how the command sentence ended up in the compose box).
+    # In a code/text editor, an unmatched "type X" ("type the palindrome solution")
+    # is a request to WRITE X into the focused document — compose it and type, rather
+    # than refusing. Outside an editor, typing a mis-heard command verbatim is exactly
+    # how the command sentence ended up in a compose box, so there we refuse.
+    if _active_app_is_editor():
+        content = _compose_for_typing(query, history)
+        if content:
+            preview = content if len(content) <= 100 else content[:97] + "…"
+            return _do_type(content, preview=preview)
     return _msg('I won\'t type that verbatim in case it\'s a command. Say "type the '
                 'following: …" to dictate exact text, "type my email" for a saved '
                 'value, or "draft … and type it" to compose.')
@@ -1051,6 +1058,28 @@ def _is_editor_body(target):
     return bool(_EDITOR_BODY_RE.search((target or "").strip().rstrip(".").lower()))
 
 
+# Frontmost apps whose whole window IS a text/code buffer. In these, "type X" means
+# "write X into the focused document" — there is never a UI element to hunt for, and
+# a phrase like "... in Python" is content, not a place.
+_EDITOR_APPS = (
+    "cursor", "code", "vscode", "visual studio", "xcode", "sublime", "zed", "nova",
+    "textedit", "textmate", "bbedit", "intellij", "pycharm", "webstorm", "goland",
+    "clion", "rider", "phpstorm", "rubymine", "android studio", "terminal", "iterm",
+    "warp", "kitty", "alacritty", "ghostty", "notes", "obsidian", "typora", "notion",
+    "vim", "nvim", "neovim", "emacs",
+)
+
+
+def _active_app_is_editor():
+    """Is the frontmost app a text/code editor (so the focused buffer is the target)?"""
+    try:
+        from . import screen
+        app = (screen.active_app() or "").lower()
+    except Exception:
+        return False
+    return any(e in app for e in _EDITOR_APPS)
+
+
 def _strip_code_fences(text):
     """Peel a ```lang … ``` fence so raw code (not the markdown wrapper) gets typed."""
     m = re.match(r"^\s*```[\w+-]*\s*\n(.*?)\n?```\s*$", (text or "").strip(), re.DOTALL)
@@ -1111,14 +1140,19 @@ def _point(query, image_path=None, history=None):
     if m:
         type_text, instruction = m.group(1).strip(), m.group(2).strip()
         click = True
-        # "type the solution into the empty file" — the file is ALREADY focused, and
-        # vision can't locate an empty editor (it returned a garbage point at the tab
-        # bar and typed the literal word "solution"). So for an editor/document body:
-        # resolve what to type (a reference like "the solution" -> the real code, from
-        # the conversation) and type into FOCUS, with no doomed click.
-        if _is_editor_body(instruction):
-            content = (_compose_for_typing(query, history)
-                       if _is_content_reference(type_text) else type_text)
+        # "type the solution into the empty file" / "type the palindrome answer in
+        # Python" — the focused editor IS the target. Vision can't locate an empty
+        # editor (it returned a garbage point at the tab bar), and "... in Python" is
+        # part of the request, not a place. So when the target is an editor body OR
+        # the frontmost app is an editor: type into FOCUS, no click, no screenshot.
+        if _is_editor_body(instruction) or _active_app_is_editor():
+            # In an editor, compose from the WHOLE command (the "in Python" the parser
+            # split off is really content). Off in a plain field target, honour a
+            # dictated literal but resolve a reference ("the solution" -> real code).
+            if _active_app_is_editor() or _is_content_reference(type_text):
+                content = _compose_for_typing(query, history)
+            else:
+                content = type_text
             return _type_into_focus(content)
         # A field target ("... into the search box") still gets located and clicked,
         # but a content reference is resolved first so we don't type "solution".
