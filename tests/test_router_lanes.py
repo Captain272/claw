@@ -502,3 +502,46 @@ def test_start_typing_reuses_the_draft_too(monkeypatch):
     r = router.answer("just start typing", lane="type", history=history)
     assert r["route"] == "type"
     assert typed["text"].startswith("Dear hiring team")
+
+
+# ── point lane: "type the solution into the empty file" ──────────────────────
+# The log proved two bugs at once: it typed the literal word "solution" (parsed
+# from the command) and vision aimed at the tab bar (400,39). The file is already
+# focused, so there is nothing to locate — resolve the reference to real content
+# and type into focus.
+
+def test_type_solution_into_the_file_types_composed_content_not_the_word(monkeypatch, fake_llm):
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    # if it tried to LOCATE/click anything, that's the bug — fail loudly
+    monkeypatch.setattr(pointer, "point_to", lambda *a, **k: pytest.fail("must not click; the editor is already focused"))
+    fake_llm.reply = "from pathlib import Path\n\ndef find(root, s):\n    return [p for p in Path(root).rglob('*')]"
+    r = router.answer("type the solution into the empty file")
+    assert r["route"] == "point"
+    assert typed["text"].startswith("from pathlib import Path")
+    assert "solution" not in typed["text"]              # the command word never lands
+
+
+def test_type_into_editor_strips_code_fences(monkeypatch, fake_llm):
+    from core import pointer
+    typed = {}
+    monkeypatch.setattr(pointer, "type_value", lambda text, sensitive=False: typed.update(text=text) or True)
+    monkeypatch.setattr(pointer, "point_to", lambda *a, **k: pytest.fail("must not click"))
+    fake_llm.reply = "```python\nprint('hi')\n```"
+    r = router.answer("type the code into the file")
+    assert r["route"] == "point"
+    assert typed["text"] == "print('hi')"               # fence peeled, raw code typed
+
+
+def test_type_literal_into_a_real_field_still_clicks_and_types(monkeypatch, fake_llm):
+    # a genuine field target ("into the search box") keeps the locate-and-click path
+    from core import pointer
+    calls = {}
+    monkeypatch.setattr(pointer, "point_to",
+                        lambda instruction, **k: calls.update(instruction=instruction, type_text=k.get("type_text")) or
+                        {"found": True, "action": "click+type", "label": "Search", "x": 5, "y": 6, "kind": "ax"})
+    r = router.answer("type hello into the search box")
+    assert r["route"] == "point"
+    assert calls["instruction"] == "the search box"
+    assert calls["type_text"] == "hello"

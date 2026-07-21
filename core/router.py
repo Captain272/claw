@@ -557,7 +557,7 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         if result:
             return result
     if lane == "point":
-        return _point(query, image_path)
+        return _point(query, image_path, history=history)
     if lane == "type":
         return _type_here(query, history=history)
     if lane == "screen":
@@ -1031,7 +1031,75 @@ def _with_targets(result, targets):
     return result
 
 
-def _point(query, image_path=None):
+# A phrase that REFERS to content produced earlier ("type the solution", "type it")
+# rather than dictating literal text to type.
+_CONTENT_REFERENCE_RE = re.compile(
+    r"^(?:the\s+|that\s+|this\s+|your\s+)?"
+    r"(?:it|that|this|solution|code|answer|fix|snippet|result|reply|draft|message|"
+    r"email|response|above|thing|function|script|command)s?$", re.IGNORECASE)
+# A target that IS the already-focused editor/document body — nothing to locate.
+_EDITOR_BODY_RE = re.compile(
+    r"\b(?:file|editor|document|doc|note(?:pad)?|canvas|textarea|body|buffer)\b"
+    r"|^(?:it|this|that|here|there)\.?$", re.IGNORECASE)
+
+
+def _is_content_reference(text):
+    return bool(_CONTENT_REFERENCE_RE.match((text or "").strip()))
+
+
+def _is_editor_body(target):
+    return bool(_EDITOR_BODY_RE.search((target or "").strip().rstrip(".").lower()))
+
+
+def _strip_code_fences(text):
+    """Peel a ```lang … ``` fence so raw code (not the markdown wrapper) gets typed."""
+    m = re.match(r"^\s*```[\w+-]*\s*\n(.*?)\n?```\s*$", (text or "").strip(), re.DOTALL)
+    return m.group(1) if m else (text or "").strip()
+
+
+def _compose_for_typing(query, history):
+    """Produce the actual text/code to type when the user REFERENCED content ('type
+    the solution into the file') instead of dictating it. The intent lives in the
+    conversation, so compose from it — and return only what should land in the file."""
+    instr = ("\n\nOutput ONLY the exact text to type into the focused editor or field. "
+             "If the answer is code, output just the code — no markdown fences, no "
+             "explanation, no commentary before or after. Nothing but what should land "
+             "in the file.")
+    try:
+        out = fast.chat(system=context.system_prompt(query) + instr,
+                        user=query, history=history)
+    except Exception as e:
+        log.warning("point: compose-for-typing failed: %s", e)
+        return None
+    return _strip_code_fences(_visible(out or "")).strip()
+
+
+def _type_into_focus(content):
+    """Type `content` into whatever is focused (the editor body) — no click. Returns
+    the point-lane contract so the caller is unchanged."""
+    from . import pointer
+
+    def _msg(text):
+        return {"route": "point", "answer": text, "speak": text, "note_path": None}
+
+    if not content:
+        return _msg("I couldn't work out what to type there.")
+    try:
+        ok = pointer.type_value(content)
+    except Exception as e:
+        log.warning("point: type-into-focus raised: %s", e)
+        return _msg(f"I couldn't type into the editor: {e}")
+    log.info("point: typed %d chars into focused editor (no click) ok=%s",
+             len(content), ok)
+    if not ok:
+        return _msg("I couldn't type into the editor — click into the file first, "
+                    "then tell me to type.")
+    preview = content if len(content) <= 80 else content[:77] + "…"
+    return _msg(f"Typed it into the file: {preview}" if len(content) <= 80
+                else f"Typed {len(content)} characters into the file.")
+
+
+def _point(query, image_path=None, history=None):
     """Look at the screen and move/click/type at a target (AX first, vision fallback)."""
     from . import pointer
     low = query.lower()
@@ -1043,6 +1111,19 @@ def _point(query, image_path=None):
     if m:
         type_text, instruction = m.group(1).strip(), m.group(2).strip()
         click = True
+        # "type the solution into the empty file" — the file is ALREADY focused, and
+        # vision can't locate an empty editor (it returned a garbage point at the tab
+        # bar and typed the literal word "solution"). So for an editor/document body:
+        # resolve what to type (a reference like "the solution" -> the real code, from
+        # the conversation) and type into FOCUS, with no doomed click.
+        if _is_editor_body(instruction):
+            content = (_compose_for_typing(query, history)
+                       if _is_content_reference(type_text) else type_text)
+            return _type_into_focus(content)
+        # A field target ("... into the search box") still gets located and clicked,
+        # but a content reference is resolved first so we don't type "solution".
+        if _is_content_reference(type_text):
+            type_text = _compose_for_typing(query, history) or type_text
     try:
         r = pointer.point_to(instruction, image_path=image_path,
                              click=click, double=double, type_text=type_text)

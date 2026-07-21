@@ -247,7 +247,12 @@ def vision_targets(instruction, image_path):
     raw = fast.vision_chat(sys, instruction, image_path)
     pts = [{"x": int(x), "y": int(y), "label": lbl.strip(), "kind": "vision"}
            for x, y, lbl in _POINT_RE.findall(raw)]
+    # Drop format-echo garbage: when the model can't find the target it sometimes
+    # parrots the prompt's placeholder ("[POINT:400,39:label]") — that produced a
+    # confident click on the tab bar. A label that just echoes the format is not a hit.
+    pts = [p for p in pts if p["label"].lower() not in ("label", "x,y", "x, y", "x,y:label")]
     if not pts:
+        log.info("vision: no usable target for %r (raw=%r)", instruction, raw[:80])
         return []
     # scale image pixels -> screen points
     scr = _screen_points()
