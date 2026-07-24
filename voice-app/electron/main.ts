@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync, unlinkSync } from 'fs'
 import path from 'path'
 import { keyboardManager, KeyboardEvent } from './keyboard'
 import { startBackend, stopBackend, restartBackend } from './backend'
+import { startShotServer } from './screenshotServer'
 import { getBrainInfo } from './brainInfo'
 import { getVaultPath, setVaultPath } from './clawConfig'
 import { sessionManager, cleanTranscript } from './sessionManager'
@@ -924,6 +925,12 @@ app.whenReady().then(() => {
   setupSessionPersistence()
   setupIPC()
   setupAutoUpdater()
+
+  // Serve screenshots to the core BEFORE it boots. The detached core can't capture
+  // its own screen (macOS won't lend a detached child the app's grant); this process
+  // holds the grant, so it hands the core frames over loopback. Without this the
+  // point + operator lanes are blind no matter how the OCR/vision is wired.
+  startShotServer()
 
   // Boot the Python brain so Claw is one app (no separate ./scripts/claw.sh).
   startBackend().then((ok) => console.log('[main] backend ready:', ok))

@@ -110,7 +110,27 @@ def _screen_points():
 
 
 def screenshot():
-    """Capture the screen to a temp PNG (needs Screen Recording perm). Returns path or None."""
+    """A screen capture to a temp PNG, or None.
+
+    THE CORE CANNOT CAPTURE ITS OWN SCREEN. It's spawned detached (backend.ts), so
+    macOS treats it as its own responsible process and won't lend it the Claw APP's
+    Screen Recording grant — its `screencapture` returns nothing, every time, which
+    is the "turn on Screen Recording" that dogged every session. The Electron app
+    DOES hold a stable grant (it's the bundle the user granted, and it never rebuilds
+    when only the core does), so it captures via desktopCapturer and serves frames to
+    us over loopback. We ask it first; `screencapture` stays only as a dev fallback."""
+    url = os.environ.get("CLAW_SHOT_URL", "http://127.0.0.1:8849/shot")
+    try:
+        import urllib.request
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            data = resp.read() if resp.status == 200 else b""
+        if data:
+            path = tempfile.mktemp(suffix=".png")
+            with open(path, "wb") as f:
+                f.write(data)
+            return path
+    except Exception:
+        pass   # app not reachable (dev run, or not up yet) -> try our own capture
     path = tempfile.mktemp(suffix=".png")
     try:
         subprocess.run(["screencapture", "-x", "-t", "png", path], timeout=10, check=True)

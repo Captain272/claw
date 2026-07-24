@@ -39,7 +39,10 @@ export async function startBackend(): Promise<boolean> {
     return true
   }
 
-  const env = { ...pyEnv(), CLAW_PORT: String(PORT) }
+  // CLAW_SHOT_URL: where the core fetches screenshots — this app's loopback shot
+  // server (startShotServer). The detached core can't capture its own screen.
+  const env = { ...pyEnv(), CLAW_PORT: String(PORT),
+                CLAW_SHOT_URL: 'http://127.0.0.1:8849/shot' }
   const bin = clawCoreBin()
 
   if (bin) {

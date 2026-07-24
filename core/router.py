@@ -1171,6 +1171,21 @@ def _operate(query):
             "ok": bool(r.get("ok")), "steps": r.get("steps", [])}
 
 
+_CLICK_PREAMBLE_RE = re.compile(
+    r"^.*?\b(?:double[- ]?click|right[- ]?click|click|tap|press|hit|select|open|"
+    r"point(?:\s+to)?|go\s+to)\s+(?:on\s+|at\s+|to\s+|the\s+)*", re.IGNORECASE)
+
+
+def _click_target(query):
+    """Strip the spoken command preamble so the point lane searches for the TARGET,
+    not the whole sentence. The log showed it hunting for
+    'Hmm, nice. So could you just click on compose?' — this makes that 'compose'.
+    Falls back to the query when there's no click verb to anchor on."""
+    cleaned = _CLICK_PREAMBLE_RE.sub("", query).strip()
+    cleaned = re.sub(r"\s*(?:for me|please)?\s*[.?!]*$", "", cleaned).strip()
+    return cleaned or query
+
+
 def _point(query, image_path=None, history=None):
     """Look at the screen and move/click/type at a target (AX first, vision fallback)."""
     from . import pointer
@@ -1179,7 +1194,7 @@ def _point(query, image_path=None, history=None):
     click = double or any(w in low for w in ("click", "press", "tap", "fill in", "type in"))
     type_text = None
     m = _TYPE_IN_RE.search(query)
-    instruction = query
+    instruction = _click_target(query)
     if m:
         type_text, instruction = m.group(1).strip(), m.group(2).strip()
         click = True

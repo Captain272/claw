@@ -575,3 +575,13 @@ def test_type_literal_into_a_real_field_still_clicks_and_types(monkeypatch, fake
     assert r["route"] == "point"
     assert calls["instruction"] == "the search box"
     assert calls["type_text"] == "hello"
+
+
+def test_click_target_strips_the_spoken_command_preamble():
+    # the log showed the point lane hunting for the WHOLE sentence
+    from core import router
+    assert router._click_target("Hmm, nice. So could you just click on compose?") == "compose"
+    assert router._click_target("click the submit button") == "submit button"
+    assert router._click_target("could you click on the Send button for me") == "Send button"
+    # no click verb to anchor on -> unchanged
+    assert router._click_target("where is the home button") == "where is the home button"
