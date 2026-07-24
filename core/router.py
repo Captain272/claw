@@ -92,6 +92,13 @@ def classify(query):
     # submit. Getting this precedence wrong doesn't degrade the feature — it hides it.
     if autofill.parse_fill_request(low):
         return "autofill"
+    # OPERATE BEFORE POINT. A multi-step or ordinal on-screen task ("play the second
+    # video", "open YouTube and search cats") needs the agentic loop — screenshot,
+    # act, look again, correct — not a single blind click. The point lane can't pick
+    # "the second video" (there's no element literally labelled that); the operator
+    # reads the screen and reasons about it.
+    if _wants_operator(low):
+        return "operate"
     # point/click is an on-screen action — decide it before the text lanes
     for trig in c.get("point_triggers", []):
         if trig in low:
@@ -558,6 +565,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             return result
     if lane == "point":
         return _point(query, image_path, history=history)
+    if lane == "operate":
+        return _operate(query)
     if lane == "type":
         return _type_here(query, history=history)
     if lane == "screen":
@@ -735,6 +744,27 @@ _TYPE_TRAILING_RE = re.compile(
     r"\s*(?:in\s+it|into\s+it|over\s+there|in\s+the\s+(?:field|box|input|bar)|"
     r"there|here|now|for\s+me|please)\s*[.?!]*\s*$", re.IGNORECASE)
 _TYPE_DEICTIC = {"", "it", "that", "this", "in it", "it now", "that in"}
+
+
+# An ordinal that MODIFIES A NOUN ("the second video", "3rd result") — not a bare
+# "next"/"last" that just names a button ("tap next"), which the point lane handles.
+_ORDINAL_RE = re.compile(
+    r"\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|"
+    r"next|\d+(?:st|nd|rd|th))\s+\w+")
+_OP_VERB = (r"(?:click|open|play|select|choose|search|find|go\s+to|navigate|scroll|"
+            r"press|tap|submit|send|watch|pick|close|switch)")
+
+
+def _wants_operator(low):
+    """A multi-step or ordinal on-screen task for the agentic operator loop."""
+    # "play/click/open the SECOND video", "select the 3rd result"
+    if re.search(r"\b(?:play|click|open|select|choose|watch|pick|tap|go\s+to)\b", low) \
+       and _ORDINAL_RE.search(low):
+        return True
+    # a chained task: "open YouTube and search cats", "search X then click the result"
+    if re.search(_OP_VERB + r"\b.+\b(?:and\s+then|then|and)\b.+\b" + _OP_VERB + r"\b", low):
+        return True
+    return False
 
 
 def _wants_type_here(low):
@@ -1126,6 +1156,19 @@ def _type_into_focus(content):
     preview = content if len(content) <= 80 else content[:77] + "…"
     return _msg(f"Typed it into the file: {preview}" if len(content) <= 80
                 else f"Typed {len(content)} characters into the file.")
+
+
+def _operate(query):
+    """Operate lane: run the agentic screen loop (screenshot -> act -> verify ->
+    repeat) for a multi-step or ordinal task. Blocking — it's doing real work on the
+    screen — and bounded by the step budget. Returns the standard contract plus the
+    step trace so the UI can show what it did."""
+    from . import operator
+    r = operator.run(query)
+    msg = r.get("message") if r.get("ok") else (r.get("error") or "I couldn't finish that.")
+    log.info("operate: ok=%s steps=%d -> %s", r.get("ok"), len(r.get("steps", [])), msg)
+    return {"route": "operate", "answer": msg, "speak": msg, "note_path": None,
+            "ok": bool(r.get("ok")), "steps": r.get("steps", [])}
 
 
 def _point(query, image_path=None, history=None):

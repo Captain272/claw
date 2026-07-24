@@ -285,14 +285,12 @@ def _vision_ok():
         return False
 
 
-def ocr_targets(instruction, image_path, max_n=3):
-    """
-    Resolve `instruction` against on-screen TEXT via Apple Vision OCR. Returns
-    [{x, y, w, h, label, kind: "ocr", score}] in SCREEN POINTS, best first. [] when
-    the binding is missing, the capture can't be read, or nothing matches well.
-    """
+def _ocr_lines(image_path):
+    """Run Apple Vision OCR once. Returns (lines, sw, sh) where lines is
+    [(text, (nx, ny, nw, nh))] with NORMALIZED bottom-left boxes and sw/sh are the
+    display's logical points. ([], 0, 0) when OCR is unavailable/failed."""
     if not _vision_ok():
-        return []
+        return [], 0, 0
     import Vision
     import Quartz
     from Cocoa import NSURL
@@ -301,7 +299,7 @@ def ocr_targets(instruction, image_path, max_n=3):
         src = Quartz.CGImageSourceCreateWithURL(url, None)
         cg = src and Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
         if not cg:
-            return []
+            return [], 0, 0
         req = Vision.VNRecognizeTextRequest.alloc().init()
         req.setRecognitionLevel_(1)            # 1 = accurate
         req.setUsesLanguageCorrection_(True)
@@ -310,25 +308,62 @@ def ocr_targets(instruction, image_path, max_n=3):
         results = list(req.results() or [])
     except Exception as e:
         log.warning("ocr: Vision request failed: %s", e)
-        return []
+        return [], 0, 0
+    scr = _screen_points() or (Quartz.CGImageGetWidth(cg), Quartz.CGImageGetHeight(cg))
+    lines = [(r.text(),
+              (r.boundingBox().origin.x, r.boundingBox().origin.y,
+               r.boundingBox().size.width, r.boundingBox().size.height))
+             for r in results]
+    return lines, scr[0], scr[1]
 
-    # Vision boxes are normalized (0-1), bottom-left origin. Scale to the display's
-    # logical points and flip Y to top-left, matching the cursor's coordinate space.
-    scr = _screen_points()
-    if not scr:
-        scr = (Quartz.CGImageGetWidth(cg), Quartz.CGImageGetHeight(cg))
-    lines = []
-    for r in results:
-        bb = r.boundingBox()
-        lines.append((r.text(),
-                      (bb.origin.x, bb.origin.y, bb.size.width, bb.size.height)))
-    hits = _ocr_rank(instruction, lines, scr[0], scr[1], max_n)
+
+def ocr_targets(instruction, image_path, max_n=3):
+    """
+    Resolve `instruction` against on-screen TEXT via Apple Vision OCR. Returns
+    [{x, y, w, h, label, kind: "ocr", score}] in SCREEN POINTS, best first. [] when
+    the binding is missing, the capture can't be read, or nothing matches well.
+    """
+    lines, sw, sh = _ocr_lines(image_path)
+    if not lines:
+        return []
+    hits = _ocr_rank(instruction, lines, sw, sh, max_n)
     if hits:
         log.info("ocr: %r -> %r @ (%d,%d) score=%.2f (of %d lines)", instruction,
                  hits[0]["label"], hits[0]["x"], hits[0]["y"], hits[0]["score"], len(lines))
     else:
         log.info("ocr: no confident match for %r among %d lines", instruction, len(lines))
     return hits
+
+
+def ocr_all(image_path, max_n=50):
+    """Every OCR'd line as a screen-point element {x, y, w, h, label} (top-to-bottom).
+    The grounding an agent loop reads so it acts on REAL coordinates, not guesses."""
+    lines, sw, sh = _ocr_lines(image_path)
+    out = []
+    for text, (nx, ny, nw, nh) in lines:
+        if not (text or "").strip():
+            continue
+        out.append({
+            "x": round((nx + nw / 2.0) * sw),
+            "y": round((1.0 - ny - nh / 2.0) * sh),
+            "w": round(nw * sw), "h": round(nh * sh), "label": text.strip(),
+        })
+    out.sort(key=lambda e: (e["y"], e["x"]))
+    return out[:max_n]
+
+
+def scroll(dy, dx=0):
+    """Scroll the wheel by dy lines (negative = up/away). In-process CGEvent."""
+    Q = _quartz()
+    if Q is None:
+        return False
+    try:
+        ev = Q.CGEventCreateScrollWheelEvent(None, Q.kCGScrollEventUnitLine,
+                                             2, int(dy), int(dx))
+        Q.CGEventPost(Q.kCGHIDEventTap, ev)
+        return True
+    except Exception:
+        return False
 
 
 def _ocr_rank(instruction, lines, sw, sh, max_n=3):
@@ -491,6 +526,52 @@ def _tap_key(keycode, command=False):
         return False
     src = Q.CGEventSourceCreate(Q.kCGEventSourceStateCombinedSessionState)
     flags = Q.kCGEventFlagMaskCommand if command else 0
+    for is_down in (True, False):
+        e = Q.CGEventCreateKeyboardEvent(src, keycode, is_down)
+        if e is None:
+            return False
+        Q.CGEventSetFlags(e, flags)
+        _post(e)
+        time.sleep(0.01)
+    return True
+
+
+_KEYCODES = {
+    "return": 0x24, "enter": 0x24, "tab": 0x30, "space": 0x31, "delete": 0x33,
+    "backspace": 0x33, "escape": 0x35, "esc": 0x35,
+    "left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E,
+    "a": 0x00, "s": 0x01, "d": 0x02, "f": 0x03, "h": 0x04, "g": 0x05, "z": 0x06,
+    "x": 0x07, "c": 0x08, "v": 0x09, "b": 0x0B, "q": 0x0C, "w": 0x0D, "e": 0x0E,
+    "r": 0x0F, "y": 0x10, "t": 0x11, "o": 0x1F, "u": 0x20, "i": 0x22, "p": 0x23,
+    "l": 0x25, "j": 0x26, "k": 0x28, "n": 0x2D, "m": 0x2E,
+    "1": 0x12, "2": 0x13, "3": 0x14, "4": 0x15, "5": 0x17, "6": 0x16, "7": 0x1A,
+    "8": 0x1C, "9": 0x19, "0": 0x1D,
+}
+
+
+def press_key(spec):
+    """Press a key or a modifier+key combo: "enter", "tab", "esc", "down",
+    "cmd+t", "cmd+l", "shift+tab". True on success. In-process CGEvent."""
+    Q = _quartz()
+    if Q is None:
+        return False
+    parts = [p.strip().lower() for p in str(spec).split("+") if p.strip()]
+    if not parts:
+        return False
+    keycode = _KEYCODES.get(parts[-1])
+    if keycode is None:
+        return False
+    mods = set(parts[:-1])
+    flags = 0
+    if mods & {"cmd", "command", "meta", "win"}:
+        flags |= Q.kCGEventFlagMaskCommand
+    if "shift" in mods:
+        flags |= Q.kCGEventFlagMaskShift
+    if mods & {"alt", "option", "opt"}:
+        flags |= Q.kCGEventFlagMaskAlternate
+    if mods & {"ctrl", "control"}:
+        flags |= Q.kCGEventFlagMaskControl
+    src = Q.CGEventSourceCreate(Q.kCGEventSourceStateCombinedSessionState)
     for is_down in (True, False):
         e = Q.CGEventCreateKeyboardEvent(src, keycode, is_down)
         if e is None:
