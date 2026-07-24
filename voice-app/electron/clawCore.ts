@@ -11,7 +11,7 @@ import http from 'http'
 import os from 'os'
 import path from 'path'
 import fs from 'fs'
-import { desktopCapturer, screen as elScreen } from 'electron'
+import { execFile } from 'child_process'
 
 const CLAW_URL = process.env.CLAW_CORE_URL || 'http://127.0.0.1:8848'
 export const CLAW_ENABLED = process.env.CLAW_ASSISTANT !== '0'
@@ -19,29 +19,33 @@ export const CLAW_ENABLED = process.env.CLAW_ASSISTANT !== '0'
 // works. The core only looks at it when the request references the screen.
 export const CLAW_SCREEN = process.env.CLAW_SCREEN !== '0'
 
-/** Capture the whole screen as a PNG buffer via desktopCapturer.
+/** Capture the whole screen with the `screencapture` CLI.
  *
- * This is the ONE place in Claw with a reliable capture. The old path shelled out to
- * `screencapture`, which the detached core can't use at all and which even here was
- * flakier than the proper API. desktopCapturer runs IN this process — the bundle the
- * user actually granted Screen Recording — so it uses that grant directly, no
- * subprocess TCC ambiguity. Returns null when the grant is missing or capture fails. */
-export async function capturePng(): Promise<Buffer | null> {
-  try {
-    const disp = elScreen.getPrimaryDisplay()
-    const sf = disp.scaleFactor || 1
-    const size = {
-      width: Math.round(disp.size.width * sf),
-      height: Math.round(disp.size.height * sf),
-    }
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size })
-    if (!sources.length) return null
-    const img = sources[0].thumbnail
-    if (!img || img.isEmpty()) return null
-    return img.toPNG()
-  } catch {
-    return null
-  }
+ * Not desktopCapturer: getSources() throws "Failed to get sources" on this
+ * macOS/Electron, permission or not. `screencapture` is the system tool, always
+ * current with the OS. It only works from a process that actually holds the Screen
+ * Recording grant — which is THIS process (the signed com.hamhey.claw app the user
+ * granted), NOT the detached core. It failed here before only because copying the
+ * core into the bundle had invalidated the app's signature; a valid signature is
+ * what lets macOS honour the grant. Returns the PNG bytes, or null if capture fails. */
+export function capturePng(): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const out = path.join(os.tmpdir(), `claw-cap-${Date.now()}.png`)
+    execFile('screencapture', ['-x', '-t', 'png', out], (err) => {
+      if (err || !fs.existsSync(out)) {
+        try { fs.unlinkSync(out) } catch { /* nothing to clean */ }
+        return resolve(null)
+      }
+      try {
+        const buf = fs.readFileSync(out)
+        resolve(buf.length ? buf : null)
+      } catch {
+        resolve(null)
+      } finally {
+        try { fs.unlinkSync(out) } catch { /* already gone */ }
+      }
+    })
+  })
 }
 
 /** Capture the active screen to a temp PNG. Returns path, or null if not permitted. */
