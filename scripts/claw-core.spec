@@ -56,11 +56,13 @@ for pkg in ("spacy", "thinc", "catalogue", "en_core_web_sm"):
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += ["fastapi", "python_multipart", "multipart", "yaml", "requests"]
 
-# core/screen.py reads macOS through pyobjc, and imports these INSIDE functions
-# (so the AX walk stays optional and fails soft) — invisible to static analysis.
-# Without them the packaged Claw can name the frontmost app and nothing else:
-# no window title, no URL, no elements, no boxes.
-hiddenimports += ["AppKit", "ApplicationServices", "Quartz", "Foundation", "objc"]
+# core/screen.py and core/pointer.py read macOS through pyobjc, and import these
+# INSIDE functions (so the AX walk / OCR stay optional and fail soft) — invisible to
+# static analysis. Without them the packaged Claw can name the frontmost app and
+# nothing else: no window title, no URL, no elements, no boxes, no OCR.
+# Vision + CoreML + Cocoa power core/pointer.py's ocr_targets() (Apple Vision OCR).
+hiddenimports += ["AppKit", "ApplicationServices", "Quartz", "Foundation", "objc",
+                  "Vision", "CoreML", "Cocoa"]
 
 # core/brain.py imports the Claude Agent SDK lazily (inside _sdk(), so a missing SDK
 # fails soft with a sentence instead of killing startup) — which also makes it

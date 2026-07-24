@@ -264,24 +264,116 @@ def vision_targets(instruction, image_path):
     return pts
 
 
+# ── strategy 2.5: read the on-screen TEXT with Apple Vision OCR ────────────────
+#
+# Between AX (exact, but blind to web/canvas/Electron content) and the vision model
+# (sees everything, but GUESSES pixel coordinates — the source of every wrong click
+# in the logs), there is a third option that is both exact AND content-aware: OCR.
+# Apple's Vision framework — the same engine screenpipe uses on macOS — reads the
+# text actually painted on screen and hands back real bounding boxes. "Click Compose"
+# stops being "a model eyeballs where Compose probably is" and becomes "find the word
+# Compose, click the middle of its box." On-device, keyless, no daemon.
+
+@functools.lru_cache(maxsize=1)
+def _vision_ok():
+    try:
+        import Vision  # noqa: F401
+        import Quartz  # noqa: F401
+        from Cocoa import NSURL  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def ocr_targets(instruction, image_path, max_n=3):
+    """
+    Resolve `instruction` against on-screen TEXT via Apple Vision OCR. Returns
+    [{x, y, w, h, label, kind: "ocr", score}] in SCREEN POINTS, best first. [] when
+    the binding is missing, the capture can't be read, or nothing matches well.
+    """
+    if not _vision_ok():
+        return []
+    import Vision
+    import Quartz
+    from Cocoa import NSURL
+    try:
+        url = NSURL.fileURLWithPath_(image_path)
+        src = Quartz.CGImageSourceCreateWithURL(url, None)
+        cg = src and Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
+        if not cg:
+            return []
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(1)            # 1 = accurate
+        req.setUsesLanguageCorrection_(True)
+        handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg, None)
+        handler.performRequests_error_([req], None)
+        results = list(req.results() or [])
+    except Exception as e:
+        log.warning("ocr: Vision request failed: %s", e)
+        return []
+
+    # Vision boxes are normalized (0-1), bottom-left origin. Scale to the display's
+    # logical points and flip Y to top-left, matching the cursor's coordinate space.
+    scr = _screen_points()
+    if not scr:
+        scr = (Quartz.CGImageGetWidth(cg), Quartz.CGImageGetHeight(cg))
+    lines = []
+    for r in results:
+        bb = r.boundingBox()
+        lines.append((r.text(),
+                      (bb.origin.x, bb.origin.y, bb.size.width, bb.size.height)))
+    hits = _ocr_rank(instruction, lines, scr[0], scr[1], max_n)
+    if hits:
+        log.info("ocr: %r -> %r @ (%d,%d) score=%.2f (of %d lines)", instruction,
+                 hits[0]["label"], hits[0]["x"], hits[0]["y"], hits[0]["score"], len(lines))
+    else:
+        log.info("ocr: no confident match for %r among %d lines", instruction, len(lines))
+    return hits
+
+
+def _ocr_rank(instruction, lines, sw, sh, max_n=3):
+    """Pure ranking of OCR lines against `instruction`, split out so the matching and
+    coordinate math are testable without a live Vision call. `lines` is
+    [(text, (nx, ny, nw, nh))] with NORMALIZED, bottom-left-origin boxes; returns
+    screen-point targets (top-left origin), best first, score >= 0.6."""
+    qwords = _norm(instruction)
+    scored = []
+    for text, (nx, ny, nw, nh) in lines:
+        if not text:
+            continue
+        score = _score(qwords, text, None, None)
+        if score <= 0:
+            continue
+        scored.append({
+            "x": round((nx + nw / 2.0) * sw),
+            "y": round((1.0 - ny - nh / 2.0) * sh),
+            "w": round(nw * sw), "h": round(nh * sh),
+            "label": text.strip(), "kind": "ocr", "score": round(score, 3),
+        })
+    scored.sort(key=lambda t: t["score"], reverse=True)
+    return [t for t in scored if t["score"] >= 0.6][:max_n]
+
+
 # ── the public locator ────────────────────────────────────────────────────────
 
 def locate_targets(instruction, image_path=None, max_n=3, elements=None):
     """
-    The best UI targets for `instruction` — AX first, vision as the fallback.
+    The best UI targets for `instruction` — AX, then OCR, then the vision model.
     Returns [{x, y, kind, label, w?, h?, role?, score?}] in SCREEN POINTS, best
-    first. `w`/`h` are present ONLY for AX hits (a real frame); [] when nothing
-    matched at all.
+    first. w/h are present for AX and OCR hits (a real box); [] when nothing matched.
 
-    AX wins on every axis that matters here (true frames, real labels, no model
-    call, ~50-300ms) — vision is what rescues canvas/Electron/remote UIs that
-    expose no useful AX tree.
+    Order is by trustworthiness: AX (true frames, real labels, no model call) →
+    OCR (exact text + real boxes, reads web/Electron content AX can't) → vision
+    (sees anything, but guesses coordinates, so it's the last resort).
     """
     hits = ax_targets(instruction, max_n=max_n, elements=elements)
     if hits:
         return hits
     if not image_path:
         return []
+    hits = ocr_targets(instruction, image_path, max_n=max_n)
+    if hits:
+        return hits
     try:
         return vision_targets(instruction, image_path)[:max_n]
     except Exception:
@@ -475,7 +567,7 @@ def point_to(instruction, image_path=None, click=False, double=False, type_text=
     """
     log.info("point: locate %r (click=%s double=%s type=%s)",
              instruction, click, double, bool(type_text))
-    # AX needs no screenshot, so try it BEFORE paying for a capture + vision call.
+    # AX needs no screenshot, so try it BEFORE paying for a capture.
     hits = ax_targets(instruction, max_n=1)
     method = "ax"
     if not hits:
@@ -484,12 +576,16 @@ def point_to(instruction, image_path=None, click=False, double=False, type_text=
             log.warning("point: no AX match and no screenshot for %r "
                         "(Screen Recording not granted?)", instruction)
             return {"found": False, "error": "no screenshot (grant Screen Recording)"}
-        method = "vision"
-        try:
-            hits = vision_targets(instruction, image_path)
-        except Exception as e:
-            log.warning("point: vision lookup failed for %r: %s", instruction, e)
-            return {"found": False, "error": str(e)}
+        # OCR before the vision model: exact text + real boxes beats guessed pixels.
+        hits = ocr_targets(instruction, image_path, max_n=1)
+        method = "ocr"
+        if not hits:
+            method = "vision"
+            try:
+                hits = vision_targets(instruction, image_path)
+            except Exception as e:
+                log.warning("point: vision lookup failed for %r: %s", instruction, e)
+                return {"found": False, "error": str(e)}
     if not hits:
         log.info("point: no target for %r (method=%s)", instruction, method)
         return {"found": False, "error": "target not found on screen"}
