@@ -26,13 +26,24 @@ function screenStatus(): string {
   }
 }
 
+/** Accessibility trust — the SEPARATE permission that clicking (synthetic mouse
+ *  events) and typing (synthetic keys) require. Screen Recording does not cover it.
+ *  Pass false so this only READS the status and never pops the prompt. */
+function accessibilityStatus(): boolean {
+  try {
+    return systemPreferences.isTrustedAccessibilityClient(false)
+  } catch {
+    return false
+  }
+}
+
 export function startShotServer(): void {
   if (server) return
   console.log('[shot] screen permission (getMediaAccessStatus):', screenStatus())
   server = http.createServer(async (req, res) => {
     if (req.url === '/status') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ screen: screenStatus() }))
+      res.end(JSON.stringify({ screen: screenStatus(), accessibility: accessibilityStatus() }))
       return
     }
     if (req.url === '/shot') {
