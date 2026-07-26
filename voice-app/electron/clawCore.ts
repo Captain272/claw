@@ -12,6 +12,7 @@ import os from 'os'
 import path from 'path'
 import fs from 'fs'
 import { execFile } from 'child_process'
+import { desktopCapturer, screen as elScreen } from 'electron'
 
 const CLAW_URL = process.env.CLAW_CORE_URL || 'http://127.0.0.1:8848'
 export const CLAW_ENABLED = process.env.CLAW_ASSISTANT !== '0'
@@ -28,24 +29,48 @@ export const CLAW_SCREEN = process.env.CLAW_SCREEN !== '0'
  * granted), NOT the detached core. It failed here before only because copying the
  * core into the bundle had invalidated the app's signature; a valid signature is
  * what lets macOS honour the grant. Returns the PNG bytes, or null if capture fails. */
-export function capturePng(): Promise<Buffer | null> {
+function screencapturePng(): Promise<Buffer | null> {
   return new Promise((resolve) => {
     const out = path.join(os.tmpdir(), `claw-cap-${Date.now()}.png`)
-    execFile('screencapture', ['-x', '-t', 'png', out], (err) => {
+    execFile('/usr/sbin/screencapture', ['-x', '-t', 'png', out], (err, _o, stderr) => {
       if (err || !fs.existsSync(out)) {
+        console.error('[shot] screencapture FAILED:', (stderr || '').trim() || (err && err.message))
         try { fs.unlinkSync(out) } catch { /* nothing to clean */ }
         return resolve(null)
       }
       try {
         const buf = fs.readFileSync(out)
+        console.error('[shot] screencapture OK', buf.length, 'bytes')
         resolve(buf.length ? buf : null)
-      } catch {
-        resolve(null)
-      } finally {
-        try { fs.unlinkSync(out) } catch { /* already gone */ }
-      }
+      } catch { resolve(null) } finally { try { fs.unlinkSync(out) } catch { /* gone */ } }
     })
   })
+}
+
+async function desktopCapturerPng(): Promise<Buffer | null> {
+  try {
+    const d = elScreen.getPrimaryDisplay()
+    const sf = d.scaleFactor || 1
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: Math.round(d.size.width * sf), height: Math.round(d.size.height * sf) },
+    })
+    if (!sources.length) { console.error('[shot] desktopCapturer: 0 sources'); return null }
+    const img = sources[0].thumbnail
+    if (!img || img.isEmpty()) { console.error('[shot] desktopCapturer: empty thumbnail'); return null }
+    const png = img.toPNG()
+    console.error('[shot] desktopCapturer OK', png.length, 'bytes')
+    return png
+  } catch (e) {
+    console.error('[shot] desktopCapturer ERR:', e instanceof Error ? e.message : String(e))
+    return null
+  }
+}
+
+export async function capturePng(): Promise<Buffer | null> {
+  // Try the in-process API first (correct grant attribution), then the CLI. Both are
+  // logged so we can see EXACTLY which one macOS honours for this signed app.
+  return (await desktopCapturerPng()) || (await screencapturePng())
 }
 
 /** Capture the active screen to a temp PNG. Returns path, or null if not permitted. */

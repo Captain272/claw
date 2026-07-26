@@ -10,15 +10,33 @@
 // all. One grant, on the app, survives every core-only rebuild.
 
 import http from 'http'
+import { systemPreferences } from 'electron'
 import { capturePng } from './clawCore'
 
 const PORT = 8849
 let server: http.Server | null = null
 
+/** What macOS ACTUALLY thinks our screen-recording permission is — the ground truth,
+ *  independent of whether a capture call happens to succeed. */
+function screenStatus(): string {
+  try {
+    return systemPreferences.getMediaAccessStatus('screen')
+  } catch (e) {
+    return 'error:' + (e instanceof Error ? e.message : String(e))
+  }
+}
+
 export function startShotServer(): void {
   if (server) return
+  console.log('[shot] screen permission (getMediaAccessStatus):', screenStatus())
   server = http.createServer(async (req, res) => {
+    if (req.url === '/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ screen: screenStatus() }))
+      return
+    }
     if (req.url === '/shot') {
+      console.log('[shot] /shot requested; permission status:', screenStatus())
       const png = await capturePng()
       if (!png) {
         res.writeHead(503)
