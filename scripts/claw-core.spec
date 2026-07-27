@@ -55,6 +55,10 @@ for pkg in ("spacy", "thinc", "catalogue", "en_core_web_sm"):
 # uvicorn/fastapi pick loops+protocols at runtime via string lookups.
 hiddenimports += collect_submodules("uvicorn")
 hiddenimports += ["fastapi", "python_multipart", "multipart", "yaml", "requests"]
+# core/browser.py imports websocket-client lazily (CDP transport) — not statically
+# visible. A bare hiddenimport misses its submodules (_core/_app/_abnf/…), so collect
+# the whole package. (websocket-client imports as 'websocket', NOT the 'websockets' lib.)
+hiddenimports += [m for m in collect_submodules("websocket") if ".tests" not in m]
 
 # core/screen.py and core/pointer.py read macOS through pyobjc, and import these
 # INSIDE functions (so the AX walk / OCR stay optional and fail soft) — invisible to

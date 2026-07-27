@@ -42,3 +42,7 @@ pyobjc-framework-Cocoa==12.2.1
 pyobjc-framework-Vision==12.2.1
 # Dev/build tooling (not needed at runtime)
 pyinstaller==6.16.0        # scripts/build-core.sh — packaged claw-core binary
+
+# Browser control via Chrome DevTools Protocol (core/browser.py) — attach to the
+# user's real browser over CDP. Pure-Python, bundles cleanly.
+websocket-client==1.9.0

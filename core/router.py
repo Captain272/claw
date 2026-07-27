@@ -92,6 +92,12 @@ def classify(query):
     # submit. Getting this precedence wrong doesn't degrade the feature — it hides it.
     if autofill.parse_fill_request(low):
         return "autofill"
+    # BROWSER (CDP). Explicit web commands drive the DOM directly — exact, no pixel
+    # guessing: "open a new tab", "go to github.com", "connect my browser", "what's on
+    # this page". Clicking/typing in a connected browser is preferred inside _point/
+    # _type too; this lane is the browser-only verbs.
+    if _wants_browser(low):
+        return "browser"
     # OPERATE BEFORE POINT. A multi-step or ordinal on-screen task ("play the second
     # video", "open YouTube and search cats") needs the agentic loop — screenshot,
     # act, look again, correct — not a single blind click. The point lane can't pick
@@ -565,6 +571,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             return result
     if lane == "point":
         return _point(query, image_path, history=history)
+    if lane == "browser":
+        return _browser(query)
     if lane == "operate":
         return _operate(query)
     if lane == "type":
@@ -1158,6 +1166,75 @@ def _type_into_focus(content):
                 else f"Typed {len(content)} characters into the file.")
 
 
+_BROWSER_APPS = ("brave", "chrome", "chromium", "edge", "arc", "vivaldi", "opera")
+_URL_RE = re.compile(r"\b([a-z0-9-]+\.(?:com|org|net|io|dev|ai|co|gov|edu|app|gle)\b\S*)",
+                     re.IGNORECASE)
+
+
+def _front_browser():
+    """The frontmost app's name if it's a browser we can drive, else None."""
+    try:
+        from . import screen
+        app = screen.active_app()
+        if isinstance(app, dict):
+            app = app.get("name") or app.get("app") or ""
+        app = str(app or "")
+        return app if any(b in app.lower() for b in _BROWSER_APPS) else None
+    except Exception:
+        return None
+
+
+def _wants_browser(low):
+    """Explicit browser verbs that the CDP harness owns."""
+    if re.search(r"\bconnect\b.*\bbrowser\b|connected mode|attach.*browser", low):
+        return True
+    if re.search(r"\b(open|create)\s+(a\s+)?(new\s+)?tab\b", low):
+        return True
+    if re.search(r"\b(go to|navigate to|visit|open)\b", low) and _URL_RE.search(low):
+        return True
+    if re.search(r"\b(read|what'?s on|summari[sz]e)\b.*\bthis (page|tab|site)\b", low):
+        return True
+    return False
+
+
+def _browser(query):
+    """Browser lane: drive the user's real browser over CDP. Connect on request
+    (relaunches with the debug port + their profile, session preserved), then
+    open-tab / navigate / read-page. Click+type in a connected browser are handled in
+    _point/_type_here."""
+    from . import browser as br
+    low = query.lower()
+
+    def _msg(t):
+        return {"route": "browser", "answer": t, "speak": t, "note_path": None}
+
+    if re.search(r"\bconnect\b.*\bbrowser\b|connected mode|attach.*browser", low):
+        app = _front_browser() or "Brave Browser"
+        try:
+            br.ensure_browser(app, quit_running=True)
+            return _msg(f"Connected to {app} — I can click and type in it directly now. "
+                        "Your logins and tabs were kept.")
+        except br.BrowserUnavailable as e:
+            return _msg(str(e))
+
+    if not br.available():
+        return _msg("I'm not connected to your browser yet. Say \"connect my browser\" "
+                    "and I'll relaunch it in connected mode — your logins and open tabs "
+                    "are kept (they live in the profile).")
+
+    m = _URL_RE.search(query)
+    if re.search(r"\b(open|create)\s+(a\s+)?(new\s+)?tab\b", low):
+        br.open_tab(m.group(1) if m else "about:blank")
+        return _msg(f"Opened a new tab{(' to ' + m.group(1)) if m else ''}.")
+    if m and re.search(r"\b(go to|navigate to|visit|open)\b", low):
+        br.navigate(m.group(1))
+        return _msg(f"Going to {m.group(1)}.")
+    if re.search(r"\b(read|what'?s on|summari[sz]e)\b", low):
+        txt = br.read_text(1500).strip()
+        return _msg(txt[:600] if txt else "The page has no readable text.")
+    return _msg("I can open tabs, go to a URL, or read this page. What would you like?")
+
+
 def _operate(query):
     """Operate lane: run the agentic screen loop (screenshot -> act -> verify ->
     repeat) for a multi-step or ordinal task. Blocking — it's doing real work on the
@@ -1216,6 +1293,25 @@ def _point(query, image_path=None, history=None):
         # but a content reference is resolved first so we don't type "solution".
         if _is_content_reference(type_text):
             type_text = _compose_for_typing(query, history) or type_text
+
+    # CDP FIRST for a browser click: if the front app is a browser we're connected to,
+    # click the real DOM element by text — exact, no pixel guessing. Falls through to
+    # the vision/OCR path when not connected or the element isn't found.
+    if click and not double and _front_browser():
+        try:
+            from . import browser as br
+            if br.available():
+                r = br.click(type_text or instruction) if not type_text else \
+                    (br.type_text(type_text, into=instruction) or {})
+                if r.get("found"):
+                    lbl = r.get("label", instruction)
+                    msg = (f"Clicked {lbl} in the browser." if not type_text
+                           else f"Typed into {lbl} in the browser.")
+                    return {"route": "point", "answer": msg, "speak": msg,
+                            "note_path": None, "via": "cdp"}
+        except Exception as e:
+            log.info("point: CDP click fell through: %s", e)
+
     try:
         r = pointer.point_to(instruction, image_path=image_path,
                              click=click, double=double, type_text=type_text)
