@@ -388,7 +388,7 @@ stt:
   model: mlx-community/parakeet-tdt-0.6b-v2
 tts:
   engine: kokoro                          # kokoro (local neural voice) | macos_say
-  kokoro_voice: af_heart                  # af_*/am_* US, bf_*/bm_* UK
+  kokoro_voice: bm_george                  # af_*/am_* US, bf_*/bm_* UK
   kokoro_speed: 1.0                       # 1.0 = natural
   # `say` fallback — also used automatically if kokoro can't load/synthesize.
   # A premium Apple voice (System Settings -> Accessibility -> Spoken Content ->

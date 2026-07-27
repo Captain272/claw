@@ -1,0 +1,168 @@
+"""
+Background input via cua-driver (trycua/cua, MIT) — Claw's hands.
+
+The old executor (Swift mouse-controller + CGEvents) moved the REAL cursor and needed
+the target frontmost: it hijacked the machine while it worked. cua-driver posts input
+PID-SCOPED in the BACKGROUND — your cursor never moves, focus never changes. Its
+CuaDriver.app is notarized and holds the Accessibility/Screen-Recording grants by
+identity, so the permission churn stops mattering for input.
+
+We keep our own target resolution (AX -> OCR -> vision -> screen point) and hand
+cua-driver the point via a desktop-scope click; typing/keys go through its background
+input. Everything degrades to the legacy mouse-controller when cua-driver is absent,
+so a machine without it behaves exactly as before.
+"""
+import functools
+import json
+import os
+import subprocess
+import time
+
+from . import config
+from .log import get_logger
+
+log = get_logger(__name__)
+
+_APP = "CuaDriver"
+
+
+def enabled():
+    """cua-driver is the preferred executor unless config turns it off."""
+    return bool(config.load().get("use_cua_driver", True))
+
+
+@functools.lru_cache(maxsize=1)
+def _bin():
+    cands = [os.environ.get("CLAW_CUA_DRIVER"),
+             os.path.expanduser("~/.local/bin/cua-driver"),
+             "/usr/local/bin/cua-driver", "/opt/homebrew/bin/cua-driver"]
+    for p in cands:
+        if p and os.path.exists(p):
+            return p
+    from shutil import which
+    return which("cua-driver")
+
+
+def installed():
+    return _bin() is not None
+
+
+def available():
+    """The daemon is up under CuaDriver's identity (so its grants apply)."""
+    b = _bin()
+    if not b:
+        return False
+    try:
+        r = subprocess.run([b, "status"], capture_output=True, text=True, timeout=5)
+        return "running" in (r.stdout + r.stderr).lower()
+    except Exception:
+        return False
+
+
+def ensure_daemon():
+    """Start the daemon via CuaDriver.app (LaunchServices -> its own identity, so the
+    grants apply) if it isn't already up. Idempotent; cheap when already running."""
+    if available():
+        return True
+    if not _bin():
+        return False
+    try:
+        subprocess.run(["open", "-g", "-a", _APP, "--args", "serve"],
+                       capture_output=True, timeout=10)
+        for _ in range(12):
+            if available():
+                log.info("cua: daemon started")
+                return True
+            time.sleep(0.5)
+    except Exception as e:
+        log.warning("cua: daemon start failed: %s", e)
+    return False
+
+
+def _call(tool, args, timeout=20):
+    b = _bin()
+    if not b:
+        raise RuntimeError("cua-driver not installed")
+    r = subprocess.run([b, "call", tool, json.dumps(args)],
+                       capture_output=True, text=True, timeout=timeout)
+    out = (r.stdout or "").strip()
+    i = out.find("{")               # strip any leading telemetry/noise
+    if i > 0:
+        out = out[i:]
+    try:
+        return json.loads(out) if out.startswith("{") else {"raw": out}
+    except Exception:
+        return {"raw": out, "stderr": (r.stderr or "")[:200]}
+
+
+@functools.lru_cache(maxsize=1)
+def _scale():
+    """Backing scale factor — our targets are in POINTS, desktop-scope clicks want
+    true screen PIXELS."""
+    try:
+        return float(_call("get_screen_size", {}).get("scale_factor") or 1.0)
+    except Exception:
+        return 1.0
+
+
+def _frontmost_pid():
+    try:
+        r = subprocess.run(
+            ["osascript", "-e",
+             'tell application "System Events" to unix id of first process '
+             'whose frontmost is true'],
+            capture_output=True, text=True, timeout=3)
+        s = (r.stdout or "").strip()
+        return int(s) if s.isdigit() else None
+    except Exception:
+        return None
+
+
+# ── the executor surface (mirrors pointer's click/type/key) ───────────────────
+
+def click(x, y, button="left", double=False):
+    """Background click at SCREEN POINTS (x, y). Cursor does NOT move. True on dispatch."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    s = _scale()
+    args = {"x": round(x * s), "y": round(y * s), "scope": "desktop", "button": button}
+    try:
+        r = _call("double_click" if double else "click", args)
+        ok = not r.get("error")
+        log.info("cua: %sclick (%d,%d)x%.1f -> %s", "double-" if double else "",
+                 x, y, s, "ok" if ok else r)
+        return ok
+    except Exception as e:
+        log.warning("cua: click failed: %s", e)
+        return False
+
+
+def type_text(text):
+    """Background text insertion into the focused app (AX). True on success."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    pid = _frontmost_pid()
+    if not pid:
+        return False
+    try:
+        r = _call("type_text", {"pid": pid, "text": text})
+        ok = not r.get("error")
+        log.info("cua: type_text %d chars -> %s", len(text), "ok" if ok else r)
+        return ok
+    except Exception as e:
+        log.warning("cua: type_text failed: %s", e)
+        return False
+
+
+def press_key(key):
+    """Background key press to the focused app (no focus steal). True on success."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    pid = _frontmost_pid()
+    args = {"key": key}
+    if pid:
+        args["pid"] = pid
+    try:
+        return not _call("press_key", args).get("error")
+    except Exception:
+        return False

@@ -49,7 +49,8 @@ const JOB_FAILED = new Set(['error', 'failed', 'cancelled', 'canceled'])
 
 // VAD tuning (mirrors core/companion.py)
 const FRAME = 2048
-const SILENCE_HANGOVER_MS = 800
+const SILENCE_HANGOVER_MS = 1400   // wait 1.4s of silence before ending a turn — 800ms
+                                   // cut people off mid-thought (a natural pause is ~1s)
 const MIN_SPEECH_MS = 350
 const START_FRAMES = 3
 const ENERGY_MARGIN = 2.2

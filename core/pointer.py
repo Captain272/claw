@@ -633,6 +633,16 @@ def type_value(text, sensitive=False):
                        is not.)
     sensitive=False -> same path, with the helper as a fallback.
     """
+    # Background AX insert via cua-driver (no focus steal) for NON-secret text. Never
+    # for secrets: cua-driver takes the text as a subprocess arg (argv-visible) — the
+    # exact leak the in-process CGEvent path exists to avoid.
+    if not sensitive:
+        try:
+            from . import driver
+            if driver.enabled() and driver.type_text(text):
+                return True
+        except Exception:
+            pass
     if _type_in_process(text):
         return True
     if sensitive:
@@ -644,13 +654,21 @@ def type_value(text, sensitive=False):
 
 
 def click_point(x, y):
-    """Click a screen point. Coordinates are not secret — the helper is fine here.
+    """Click a screen point.
 
-    MouseControllerMissing PROPAGATES: if the helper is gone, Claw cannot click at
-    all, and autofill must say so rather than grind through a form reporting that
-    each field "wouldn't focus". A missing capability and a failed action are
-    different sentences, and the user needs the true one.
+    Prefers cua-driver: the click is dispatched PID-SCOPED in the background, so the
+    real cursor never moves and focus never changes. Falls back to the mouse-controller
+    (which does move the cursor) when cua-driver isn't installed/running.
+
+    MouseControllerMissing PROPAGATES from the fallback: if neither path can click,
+    autofill must say so rather than report every field as "wouldn't focus".
     """
+    try:
+        from . import driver
+        if driver.enabled() and driver.click(x, y):
+            return True
+    except Exception:
+        pass
     try:
         return _run("click", int(x), int(y)).returncode == 0
     except MouseControllerMissing:
@@ -693,19 +711,36 @@ def point_to(instruction, image_path=None, click=False, double=False, type_text=
 
     t = hits[0]
     verb = "doubleclick" if double else "click" if click else "move"
-    rc = _run(verb, t["x"], t["y"]).returncode
     action = verb
-    # The actuation return code used to be DISCARDED — so a click the helper failed
-    # to post still reported success ("it said clicking but it did not"). Now we log
-    # exactly where and how we clicked, and flag a non-zero rc so the caller can say
-    # so instead of claiming a click that never landed.
-    log.info("point: %s at (%d,%d) label=%r method=%s rc=%d",
-             action, t["x"], t["y"], t.get("label", ""), method, rc)
+    # Actuate. A click/double-click prefers cua-driver (background, no cursor move);
+    # a bare "move" (pointing at something) still uses the helper because there IS no
+    # visible move in the background model. rc: 0 = ok, non-zero = the click didn't land.
+    rc = 0
+    used_bg = False
+    if verb in ("click", "doubleclick"):
+        try:
+            from . import driver
+            if driver.enabled() and driver.click(t["x"], t["y"], double=double):
+                used_bg = True
+        except Exception:
+            pass
+    if not used_bg:
+        rc = _run(verb, t["x"], t["y"]).returncode
+    log.info("point: %s at (%d,%d) label=%r method=%s via=%s rc=%d",
+             action, t["x"], t["y"], t.get("label", ""), method,
+             "cua" if used_bg else "helper", rc)
     if type_text:
-        trc = _run("type", type_text).returncode
+        typed_ok = False
+        try:
+            from . import driver
+            if driver.enabled() and driver.type_text(type_text):
+                typed_ok = True
+        except Exception:
+            pass
+        trc = 0 if typed_ok else _run("type", type_text).returncode
         action += "+type"
-        log.info("point: typed %d chars via helper at (%d,%d) rc=%d",
-                 len(type_text), t["x"], t["y"], trc)
+        log.info("point: typed %d chars via=%s rc=%d",
+                 len(type_text), "cua" if typed_ok else "helper", trc)
         rc = rc or trc
 
     out = {"found": True, "x": t["x"], "y": t["y"], "label": t.get("label", ""),

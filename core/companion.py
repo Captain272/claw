@@ -37,7 +37,8 @@ FRAME_MS = 30
 FRAME_BYTES = int(RATE * FRAME_MS / 1000) * 2  # 16-bit mono
 
 # Turn-taking tuning
-SILENCE_HANGOVER_MS = 800     # silence after speech that ends a turn
+SILENCE_HANGOVER_MS = 1400    # silence after speech that ends a turn — 800ms cut
+                              # people off mid-thought; a natural pause is ~1s
 MIN_SPEECH_MS = 300           # ignore blips shorter than this
 MAX_TURN_S = 30               # hard cap on one utterance
 START_SPEECH_FRAMES = 3       # consecutive speech frames to commit to "speaking"
