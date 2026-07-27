@@ -105,6 +105,11 @@ def classify(query):
     # reads the screen and reasons about it.
     if _wants_operator(low):
         return "operate"
+    # SCROLL. A bare directional scroll ("scroll down", "page up", "scroll to the top")
+    # is a direct action — it used to fall to the fast lane, which NARRATED "scrolling
+    # now" and scrolled nothing. "scroll to <something specific>" stays with operate.
+    if _wants_scroll(low):
+        return "scroll"
     # point/click is an on-screen action — decide it before the text lanes
     for trig in c.get("point_triggers", []):
         if trig in low:
@@ -575,6 +580,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         return _browser(query)
     if lane == "operate":
         return _operate(query)
+    if lane == "scroll":
+        return _scroll(query)
     if lane == "type":
         return _type_here(query, history=history)
     if lane == "screen":
@@ -771,6 +778,11 @@ def _wants_operator(low):
         return True
     # a chained task: "open YouTube and search cats", "search X then click the result"
     if re.search(_OP_VERB + r"\b.+\b(?:and\s+then|then|and)\b.+\b" + _OP_VERB + r"\b", low):
+        return True
+    # "scroll to/until <something specific>" — the loop scrolls and looks until it finds
+    # it. Extremes (top/bottom) are a plain scroll, handled by the scroll lane.
+    if re.search(r"\bscroll\s+(?:to|until|down\s+to|up\s+to)\b", low) and \
+       not re.search(r"\b(top|bottom|end|beginning|start)\b", low):
         return True
     return False
 
@@ -1233,6 +1245,47 @@ def _browser(query):
         txt = br.read_text(1500).strip()
         return _msg(txt[:600] if txt else "The page has no readable text.")
     return _msg("I can open tabs, go to a URL, or read this page. What would you like?")
+
+
+def _wants_scroll(low):
+    """A bare directional scroll. 'scroll to <specific thing>' is an operate task."""
+    if not re.search(r"\bscroll\b|\bpage\s+(up|down)\b", low):
+        return False
+    # "scroll to/until <X>" where X isn't an extreme -> the operator loop finds it
+    if re.search(r"\bscroll\s+(?:to|until|down\s+to|up\s+to)\b", low) and \
+       not re.search(r"\b(top|bottom|end|beginning|start)\b", low):
+        return False
+    return True
+
+
+def _scroll(query):
+    """Directional scroll via cua-driver (background), falling back to CGEvent wheel."""
+    from . import pointer, driver
+    low = query.lower()
+    direction = ("up" if re.search(r"\bup\b|\btop\b|\bbeginning\b|\bstart\b", low)
+                 else "left" if "left" in low
+                 else "right" if "right" in low else "down")
+    big = bool(re.search(r"\b(a lot|all the way|far|way (up|down)|top|bottom|end|beginning|start)\b", low))
+    little = bool(re.search(r"\b(a bit|a little|slightly|tiny)\b", low))
+    by = "page" if big else "line"
+    amount = 12 if re.search(r"\b(top|bottom|end|beginning|start|all the way)\b", low) \
+        else 6 if big else 1 if little else 3
+    ok = False
+    try:
+        if driver.enabled() and driver.scroll(direction, amount, by):
+            ok = True
+    except Exception:
+        pass
+    if not ok:
+        try:
+            dy = amount * (40 if direction == "down" else -40 if direction == "up" else 0)
+            ok = pointer.scroll(dy) if dy else False
+        except Exception:
+            ok = False
+    msg = (f"Scrolled {direction}." if ok
+           else "I couldn't scroll — make sure the window you want is in front.")
+    log.info("scroll: %s amount=%d by=%s ok=%s", direction, amount, by, ok)
+    return {"route": "scroll", "answer": msg, "speak": msg, "note_path": None}
 
 
 def _operate(query):

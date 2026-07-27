@@ -86,3 +86,16 @@ def test_router_routes_multistep_and_ordinal_tasks_to_operate():
     assert router.classify("play the second video") == "operate"
     assert router.classify("open youtube and search for cats") == "operate"
     assert router.classify("click the submit button") == "point"   # single click stays point
+
+
+def test_scroll_lane_routes_and_acts(monkeypatch):
+    from core import router, driver
+    calls = {}
+    monkeypatch.setattr(driver, "enabled", lambda: True)
+    monkeypatch.setattr(driver, "scroll", lambda direction="down", amount=3, by="line": calls.update(d=direction, a=amount) or True)
+    assert router.classify("scroll down") == "scroll"
+    assert router.classify("page up") == "scroll"
+    assert router.classify("scroll to the part where he rides the bike") == "operate"
+    r = router.answer("scroll a bit down")
+    assert r["route"] == "scroll" and calls["d"] == "down"
+    assert "scrolled" in r["answer"].lower()

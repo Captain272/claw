@@ -166,3 +166,42 @@ def press_key(key):
         return not _call("press_key", args).get("error")
     except Exception:
         return False
+
+
+def scroll(direction="down", amount=3, by="line"):
+    """Scroll the focused region in the background (no focus steal). direction:
+    up/down/left/right; by: line|page; amount: notches/keystrokes."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    pid = _frontmost_pid()
+    args = {"direction": direction, "amount": int(amount), "by": by}
+    if pid:
+        args["pid"] = pid
+    try:
+        ok = not _call("scroll", args).get("error")
+        log.info("cua: scroll %s x%d (%s) -> %s", direction, amount, by, "ok" if ok else "fail")
+        return ok
+    except Exception as e:
+        log.warning("cua: scroll failed: %s", e)
+        return False
+
+
+def launch_app(name=None, bundle_id=None):
+    """Launch an app in the BACKGROUND (it does not steal foreground). True on success."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    args = {}
+    if bundle_id:
+        args["bundle_id"] = bundle_id
+    elif name:
+        args["name"] = name
+    else:
+        return False
+    try:
+        r = _call("launch_app", args)
+        ok = not r.get("error")
+        log.info("cua: launch_app %s -> %s", name or bundle_id, "ok" if ok else r)
+        return ok
+    except Exception as e:
+        log.warning("cua: launch_app failed: %s", e)
+        return False
