@@ -650,9 +650,11 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             "note_path": None}
 
 
-def _agentic_stream(query, save=None):
-    """Stream from the agentic brain's warm session, with a gate that hides any leaked
-    SUMMARY:/sentinel scaffolding, and a fast-lane fallback if the session errors."""
+def _agentic_stream(query, save=None, image_path=None, history=None):
+    """Stream from the agentic brain's warm session. If the session errors OR returns
+    nothing, fall back to the full ROUTER (its real action lanes: point/operate/browser/
+    tasks) — NOT the fast lane, whose 'tools are down, I can't click' narration is the
+    worst possible answer to an action request."""
     from . import agent_brain
     gate = _SummaryGate()
     parts = []
@@ -663,23 +665,24 @@ def _agentic_stream(query, save=None):
             if vis:
                 yield ("delta", vis)
     except Exception as e:
-        log.warning("agentic stream failed, fast fallback: %s", e)
-        if not parts:
-            yield ("final", _fast_plain(query))
-            return
-    tail = gate.flush()
-    if tail:
-        yield ("delta", tail)
+        log.warning("agentic stream failed, router fallback: %s", e)
+    if parts:
+        tail = gate.flush()
+        if tail:
+            yield ("delta", tail)
     text = "".join(parts).strip()
     if not text:
-        yield ("final", _fast_plain(query))
+        # nothing streamed (errored at start / empty) -> the real router, not the fast
+        # lane. Its action lanes actually DO the thing instead of narrating a refusal.
+        yield from answer_stream(query, save=save, image_path=image_path,
+                                 history=history, _agentic=False)
         return
     yield ("final", {"route": "agentic", "answer": _visible(text),
                      "speak": _readback_speak(query, _split_summary(text)[1]),
                      "note_path": None})
 
 
-def answer_stream(query, save=None, image_path=None, history=None, lane=None):
+def answer_stream(query, save=None, image_path=None, history=None, lane=None, _agentic=True):
     """
     Streaming variant of answer() for the fast conversational lane: yields
     ("delta", text) chunks as the model generates, then ("final", result-dict).
@@ -690,8 +693,8 @@ def answer_stream(query, save=None, image_path=None, history=None, lane=None):
     # Agentic brain (experimental, behind the flag): stream from the warm tool-using
     # session. It routes itself, so it bypasses classify(); on failure we fall back to
     # a plain fast reply. Yields the same ("delta", …)/("final", …) contract.
-    if lane is None and str(config.get("brain_mode", "router")) == "agentic":
-        yield from _agentic_stream(query, save=save)
+    if _agentic and lane is None and str(config.get("brain_mode", "router")) == "agentic":
+        yield from _agentic_stream(query, save=save, image_path=image_path, history=history)
         return
 
     # Authoring commands classify as `fast`, so without this they would stream down

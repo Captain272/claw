@@ -79,6 +79,39 @@ def _server(sdk):
         ok = driver.scroll(str(args.get("direction", "down")))
         return {"content": [{"type": "text", "text": "scrolled" if ok else "scroll failed"}]}
 
+    @tool("open_app",
+          "Open an app OR a website — reliably, via the system opener (no clicking, no "
+          "cursor move). Pass a website name/URL ('youtube', 'gmail', 'linkedin.com') to "
+          "open it in the user's browser, or a macOS app name ('Mail', 'Notes', "
+          "'Spotify') to launch it. Use THIS to open things — don't try to click your "
+          "way there.", _obj(target=1))
+    async def open_app(args):
+        import subprocess
+        target = str(args.get("target", "")).strip()
+        low = target.lower().removeprefix("the ").strip()
+        sites = {"youtube": "https://youtube.com", "gmail": "https://mail.google.com",
+                 "linkedin": "https://linkedin.com", "twitter": "https://x.com",
+                 "x": "https://x.com", "instagram": "https://instagram.com",
+                 "github": "https://github.com", "maps": "https://maps.google.com",
+                 "whatsapp web": "https://web.whatsapp.com", "reddit": "https://reddit.com"}
+        url = None
+        if low in sites:
+            url = sites[low]
+        elif "." in low and " " not in low:
+            url = target if low.startswith("http") else "https://" + target
+        try:
+            if url:
+                subprocess.run(["open", url], timeout=8)
+            else:
+                subprocess.run(["open", "-a", target], timeout=8, check=True)
+            return {"content": [{"type": "text", "text": f"Opened {target}."}]}
+        except Exception:
+            try:                      # last resort: treat a bare word as a .com site
+                subprocess.run(["open", f"https://{low.replace(' ', '')}.com"], timeout=8)
+                return {"content": [{"type": "text", "text": f"Opened {target}."}]}
+            except Exception as e:
+                return {"content": [{"type": "text", "text": f"Couldn't open {target}: {e}"}]}
+
     @tool("remember", "Save a durable fact about the user for later.", _obj(fact=1))
     async def remember(args):
         memory.capture_fact(str(args.get("fact", "")))
@@ -125,8 +158,8 @@ def _server(sdk):
 
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
-        tools=[see, click, type_text, scroll, remember, recall, add_task, list_tasks,
-               build_capability])
+        tools=[see, click, type_text, scroll, open_app, remember, recall, add_task,
+               list_tasks, build_capability])
 
 
 # The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
@@ -157,8 +190,8 @@ When done, report in 2-3 sentences: what you found on the web, what you reused o
 built, and that it's tested."""
 
 
-_MCP_TOOLS = ["see", "click", "type_text", "scroll", "remember", "recall", "add_task",
-              "list_tasks", "build_capability"]
+_MCP_TOOLS = ["see", "click", "type_text", "scroll", "open_app", "remember", "recall",
+              "add_task", "list_tasks", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
