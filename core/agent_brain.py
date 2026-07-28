@@ -102,12 +102,63 @@ def _server(sdk):
         body, _ = tasks_mod.agenda()
         return {"content": [{"type": "text", "text": body}]}
 
+    @tool("build_capability",
+          "Use this ONLY when the user asks for something you genuinely cannot do with "
+          "your other tools. It starts a background builder that FIRST searches the web "
+          "for an existing tool/library/MCP server that already does it, reuses that if "
+          "one fits, and only writes a new Claw skill if nothing does — then tests it. "
+          "Returns immediately; tell the user you're building it and will report back. "
+          "Do NOT use this for things your existing tools already handle.",
+          _obj(need=1))
+    async def build_capability(args):
+        from . import jobs
+        need = str(args.get("need", "")).strip()
+        if not need:
+            return {"content": [{"type": "text", "text": "Describe the capability first."}]}
+        try:
+            job_id = jobs.submit(_BUILDER_PROMPT.format(need=need),
+                                 label=f"build: {need[:40]}")
+            return {"content": [{"type": "text", "text":
+                    f"Building that in the background (job {job_id}); I'll let you know."}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Couldn't start the builder: {e}"}]}
+
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
-        tools=[see, click, type_text, scroll, remember, recall, add_task, list_tasks])
+        tools=[see, click, type_text, scroll, remember, recall, add_task, list_tasks,
+               build_capability])
 
 
-_MCP_TOOLS = ["see", "click", "type_text", "scroll", "remember", "recall", "add_task", "list_tasks"]
+# The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
+# Web-search-first is a HARD rule — Claw reuses proven solutions before writing its own,
+# and the safety rules keep a self-extending agent from doing damage.
+_BUILDER_PROMPT = """Claw (a keyless macOS voice assistant) needs a capability it does not have yet:
+
+    {need}
+
+Build it, in THIS order, and do not skip step 1:
+
+1. SEARCH THE WEB FIRST. Is there a proven, maintained tool, library, CLI, or MCP
+   server that already does this well? Judge quality (maintenance, adoption, safety).
+   Reusing an existing solution is ALWAYS preferred over writing your own.
+2. IF a good existing solution fits: wire it in minimally — e.g. `pip install` into
+   the core's .venv, or register an MCP server in ~/.claw/mcp.json. Then write a thin
+   skill at ~/.claw/skills/<name>/SKILL.md saying when and how Claw should use it.
+3. IF nothing fits: write a NEW skill at ~/.claw/skills/<name>/ — a SKILL.md (name,
+   when-to-use, exact steps) plus any small, focused helper script. Keep it minimal.
+4. TEST it end to end and prove it works.
+
+SAFETY — hard rules: no destructive commands (never rm -rf, never delete the user's
+files, no sudo, nothing outside ~/.claw and this project). No sending messages, no
+posting, no spending money, no credentials you weren't given. If the task needs any of
+those, STOP and report exactly what's required instead of guessing.
+
+When done, report in 2-3 sentences: what you found on the web, what you reused or
+built, and that it's tested."""
+
+
+_MCP_TOOLS = ["see", "click", "type_text", "scroll", "remember", "recall", "add_task",
+              "list_tasks", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
@@ -125,7 +176,10 @@ SYSTEM = (
     "- One short, natural sentence. Never mention tools, tool names, 'mcp', functions, or "
     "any internal mechanics — the user only hears the result. Say 'Added that to your "
     "list' or 'Done', not how you did it.\n"
-    "- Answer plain questions directly in a few words; no tool needed for those."
+    "- Answer plain questions directly in a few words; no tool needed for those.\n"
+    "GROWING: if the user asks for something none of your tools can do, use "
+    "`build_capability` — it searches the web for an existing solution first and builds "
+    "one only if needed. Say you're on it; don't use it for things you can already do."
 )
 
 
