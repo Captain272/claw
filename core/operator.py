@@ -43,7 +43,11 @@ _SYS = (
     "Rules: ONE action per turn. Prefer clicking by visible text over raw coordinates. "
     "After typing into a field the text is already there — do not retype it. Call done "
     "the moment the goal is visibly met, and fail if you are stuck after obvious "
-    "attempts. Never invent coordinates when a matching text element is listed."
+    "attempts. Never invent coordinates when a matching text element is listed.\n"
+    "The goal came from speech-to-text and may MIS-SPELL names — especially proper "
+    "nouns, non-English titles, and brands (e.g. 'Venkateswara Suprabhatam' may arrive "
+    "as 'Manctase Superbug'). Match by best phonetic/visual similarity to what's on "
+    "screen; pick the closest real element rather than failing on an exact-text miss."
 )
 
 

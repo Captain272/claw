@@ -776,6 +776,16 @@ def _wants_operator(low):
     if re.search(r"\b(?:play|click|open|select|choose|watch|pick|tap|go\s+to)\b", low) \
        and _ORDINAL_RE.search(low):
         return True
+    # "play <the Venkateswara video>" / "click the <name> video / result / episode".
+    # Finding a SPECIFIC piece of media on screen benefits from the model reasoning
+    # over the screenshot — it can pick the right video even when the STT garbled the
+    # name (e.g. "Venkateswara Suprabhatam" heard as "Manctase Superbug"). A plain
+    # button click ("click compose") stays on the cheap point lane.
+    if re.search(r"\bplay\b", low) and not re.search(r"\bplay(?:list|ing|er|ed)\b", low):
+        return True
+    if re.search(r"\b(?:click|open|select|choose|watch|pick|tap)\b.*\b"
+                 r"(?:video|result|episode|song|track|movie|thumbnail|post|tweet|reel)\b", low):
+        return True
     # a chained task: "open YouTube and search cats", "search X then click the result"
     if re.search(_OP_VERB + r"\b.+\b(?:and\s+then|then|and)\b.+\b" + _OP_VERB + r"\b", low):
         return True
