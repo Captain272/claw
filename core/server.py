@@ -691,6 +691,15 @@ def _startup():
         stt.warm()
     except Exception as e:  # don't block server boot on model download
         print(f"[claw] STT warm failed (will lazy-load): {e}")
+    # if the agentic brain is on, connect its warm session at boot so the first turn
+    # isn't the ~9s cold-start
+    try:
+        from . import config as _cfg
+        if str(_cfg.get("brain_mode", "router")) == "agentic":
+            from . import agent_brain
+            agent_brain.warmup()
+    except Exception as e:
+        print(f"[claw] agentic warmup skipped: {e}")
     # same for the neural voice (kokoro): load the model + compile the MLX graph
     # now, so the first sentence of the first reply doesn't pay for it
     try:

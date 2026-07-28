@@ -426,3 +426,9 @@ port: 8848
 # --- Voice trigger (global hotkey client; dev-checkout scripts only) ---
 mic_index: "0"
 hold_key: alt_r
+
+# Brain: "router" (regex lanes, default) or "agentic" (one tool-using loop that routes
+# itself — faster, self-directed; see core/agent_brain.py). Warm session + Haiku.
+brain_mode: router
+agentic_model: haiku
+agentic_max_turns: 8

@@ -15,6 +15,9 @@ into the live voice turn (that's Stage B: warm ClaudeSDKClient session + streami
 speak-while-generating, swapped in behind the flag once it beats the router).
 """
 import asyncio
+import queue
+import threading
+import time
 
 from . import config
 from .log import get_logger
@@ -104,40 +107,127 @@ def _server(sdk):
         tools=[see, click, type_text, scroll, remember, recall, add_task, list_tasks])
 
 
-_TOOLS = ["see", "click", "type_text", "scroll", "remember", "recall", "add_task", "list_tasks"]
-ALLOWED = [f"mcp__claw__{t}" for t in _TOOLS]
+_MCP_TOOLS = ["see", "click", "type_text", "scroll", "remember", "recall", "add_task", "list_tasks"]
+# WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
+# and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
+ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
 
 SYSTEM = (
     "You are Claw — a fast, warm macOS voice copilot. You can SEE the user's screen and "
-    "ACT on it (click, type, scroll), remember and recall things, and track their tasks, "
-    "all through your tools. When the user wants something DONE, DO it with the tools — "
-    "never just narrate the steps. Call `see` before acting on screen so you target "
-    "what's really there. Your replies are spoken aloud, so keep them short, natural, "
-    "and concrete; after an action, confirm it in one line."
+    "ACT on it (click, type, scroll), remember and recall things, track their tasks, and "
+    "search the web, all through your tools. When the user wants something DONE, DO it "
+    "with the tools — never just narrate the steps. Only call `see` when the request is "
+    "actually about the screen (clicking, reading, 'what's on my screen') — skip it for "
+    "chit-chat and task/memory questions, it's slow. Your replies are spoken aloud, so "
+    "keep them short, natural, and concrete; after an action, confirm it in one line."
 )
 
 
-async def _arun(prompt):
-    sdk = _sdk()
-    opts = sdk.ClaudeAgentOptions(
-        model=str(config.get("agentic_model", "haiku")),
-        mcp_servers={"claw": _server(sdk)},
-        allowed_tools=ALLOWED,
-        system_prompt=SYSTEM,
-        permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
-        max_turns=int(config.get("agentic_max_turns", 8)),
-        setting_sources=None,
-    )
-    parts, tools_used = [], []
-    async for msg in sdk.query(prompt=prompt, options=opts):
-        for blk in getattr(msg, "content", []) or []:
-            if getattr(blk, "text", None):
-                parts.append(blk.text)
-            if getattr(blk, "name", None):          # ToolUseBlock
-                tools_used.append(blk.name)
-    return "".join(parts).strip(), tools_used
+# ── warm session: a persistent ClaudeSDKClient in a background event loop ──────
+# query() cold-starts the CLI every call (~10s). A persistent client stays connected
+# and keeps context cached, so turns after the first are fast. The client is async and
+# stateful, so it lives in a dedicated loop thread; sync callers dispatch to it.
+
+_loop = None
+_loop_thread = None
+_client = None
+_turn_lock = threading.Lock()      # one warm session -> serialize turns
+
+
+def _bg_loop():
+    global _loop
+    _loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(_loop)
+    _loop.run_forever()
+
+
+def _ensure_loop():
+    global _loop_thread
+    if _loop_thread is None or not _loop_thread.is_alive():
+        _loop_thread = threading.Thread(target=_bg_loop, daemon=True)
+        _loop_thread.start()
+        while _loop is None:
+            time.sleep(0.01)
+    return _loop
+
+
+async def _get_client():
+    global _client
+    if _client is None:
+        sdk = _sdk()
+        opts = sdk.ClaudeAgentOptions(
+            model=str(config.get("agentic_model", "haiku")),
+            mcp_servers={"claw": _server(sdk)},
+            allowed_tools=ALLOWED,
+            system_prompt=SYSTEM,
+            permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
+            max_turns=int(config.get("agentic_max_turns", 8)),
+            setting_sources=None,
+        )
+        c = sdk.ClaudeSDKClient(options=opts)
+        await c.connect()
+        _client = c
+        log.info("agentic: warm session connected (model=%s)", opts.model)
+    return _client
+
+
+def _reset_client():
+    global _client
+    c, _client = _client, None
+    if c and _loop:
+        try:
+            asyncio.run_coroutine_threadsafe(c.disconnect(), _loop)
+        except Exception:
+            pass
+
+
+def run_stream(prompt):
+    """Yield text deltas from the WARM agentic session (sync generator). Serialized:
+    one turn at a time over the single session."""
+    loop = _ensure_loop()
+    with _turn_lock:
+        q = queue.Queue()
+
+        async def _pump():
+            try:
+                client = await _get_client()
+                await client.query(prompt)
+                async for msg in client.receive_response():
+                    for blk in getattr(msg, "content", []) or []:
+                        txt = getattr(blk, "text", None)
+                        if txt:
+                            q.put(("delta", txt))
+            except Exception as e:
+                q.put(("error", repr(e)))
+            finally:
+                q.put(("done", None))
+
+        asyncio.run_coroutine_threadsafe(_pump(), loop)
+        while True:
+            kind, val = q.get()
+            if kind == "delta":
+                yield val
+            elif kind == "error":
+                log.warning("agentic stream error: %s", val)
+                _reset_client()          # a bad session must not poison the next turn
+                return
+            else:
+                return
 
 
 def run(prompt):
-    """Sync entry: run one agentic turn, return (reply_text, tools_used)."""
-    return asyncio.run(_arun(prompt))
+    """Sync entry: full reply text after a warm agentic turn (collects the stream)."""
+    return "".join(run_stream(prompt)).strip()
+
+
+def warmup():
+    """Connect the warm session ahead of the first real turn, in the background, so the
+    ~9s cold-start is paid at boot and the user's first turn is already fast."""
+    def _w():
+        try:
+            for _ in run_stream("Reply with just: ready"):
+                pass
+            log.info("agentic: warm session ready")
+        except Exception as e:
+            log.warning("agentic warmup failed (will connect on first turn): %s", e)
+    threading.Thread(target=_w, daemon=True).start()
