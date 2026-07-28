@@ -57,8 +57,12 @@ def _server(sdk):
             ctx = ""
         shot = pointer.screenshot()
         els = pointer.ocr_all(shot)[:30] if shot else []
-        body = (ctx + "\n" + "\n".join(f"- {e['label']}" for e in els if e.get("label"))).strip()
-        return {"content": [{"type": "text", "text": body[:2000] or "screen unreadable"}]}
+        # Lead with the frontmost app + window + URL so the model KNOWS which browser/app
+        # it's in and never has to ask the user 'is this Chrome or Brave?'.
+        head = f"FRONTMOST APP / WINDOW / URL: {ctx}" if ctx else "FRONTMOST: (unknown)"
+        on = "\n".join(f"- {e['label']}" for e in els if e.get("label"))
+        body = (head + "\n\nVISIBLE TEXT:\n" + on).strip()
+        return {"content": [{"type": "text", "text": body[:2000] or head}]}
 
     @tool("click",
           "Click something on screen by its visible text or a short description. Runs in "
@@ -69,10 +73,31 @@ def _server(sdk):
         msg = ("clicked " + r.get("label", "")) if ok else ("could not find " + str(args.get("target")))
         return {"content": [{"type": "text", "text": msg}]}
 
-    @tool("type_text", "Type text into whatever field is focused (background).", _obj(text=1))
+    @tool("type_text",
+          "Type literal text into the focused field (background). For a phone number or "
+          "digits, pass ONLY digits (spoken '812 double-seven one nine' = '81277 19' -> "
+          "'8127719'); never type number-words. To press a key (Backspace/Enter/Tab) use "
+          "press_key, NOT this.", _obj(text=1))
     async def type_text(args):
         ok = pointer.type_value(str(args.get("text", "")))
         return {"content": [{"type": "text", "text": "typed" if ok else "type failed — is a field focused?"}]}
+
+    @tool("press_key",
+          "Press a key or shortcut into the focused app (background). Use for keys you "
+          "can't type as text: 'backspace' (delete a char), 'enter', 'tab', 'escape', "
+          "'up'/'down'/'left'/'right', or a combo like 'cmd+a' (select all), 'cmd+c', "
+          "'cmd+enter'. Never type_text the name of a key.", _obj(key=1))
+    async def press_key(args):
+        ok = pointer.press_key(str(args.get("key", "")))
+        return {"content": [{"type": "text", "text": "pressed " + str(args.get("key", "")) if ok else "key press failed"}]}
+
+    @tool("clear_field",
+          "Empty the currently focused text field (selects all + deletes). Use this "
+          "before typing a REPLACEMENT value so you don't append to what's already there.",
+          _obj())
+    async def clear_field(args):
+        ok = pointer.clear_focused()
+        return {"content": [{"type": "text", "text": "cleared" if ok else "clear failed — click the field first"}]}
 
     @tool("scroll", "Scroll the focused window. direction: up, down, left, or right.", _obj(direction=1))
     async def scroll(args):
@@ -81,13 +106,15 @@ def _server(sdk):
 
     @tool("open_app",
           "Open an app OR a website — reliably, via the system opener (no clicking, no "
-          "cursor move). Pass a website name/URL ('youtube', 'gmail', 'linkedin.com') to "
-          "open it in the user's browser, or a macOS app name ('Mail', 'Notes', "
-          "'Spotify') to launch it. Use THIS to open things — don't try to click your "
-          "way there.", _obj(target=1))
+          "cursor move). target: a website name/URL ('youtube', 'linkedin.com') opens in "
+          "a browser, or a macOS app name ('Mail', 'Notes') launches it. browser "
+          "(optional): open the site in a SPECIFIC browser — 'Google Chrome' or 'Brave "
+          "Browser' — e.g. target='instagram', browser='Google Chrome'. Use THIS to open "
+          "things; don't click your way there.", _obj(target=1, browser_opt=1))
     async def open_app(args):
         import subprocess
         target = str(args.get("target", "")).strip()
+        browser = str(args.get("browser", "")).strip()
         low = target.lower().removeprefix("the ").strip()
         sites = {"youtube": "https://youtube.com", "gmail": "https://mail.google.com",
                  "linkedin": "https://linkedin.com", "twitter": "https://x.com",
@@ -99,7 +126,15 @@ def _server(sdk):
             url = sites[low]
         elif "." in low and " " not in low:
             url = target if low.startswith("http") else "https://" + target
+        # normalize a spoken browser name to the real app bundle name
+        bmap = {"chrome": "Google Chrome", "google chrome": "Google Chrome",
+                "brave": "Brave Browser", "brave browser": "Brave Browser",
+                "safari": "Safari", "edge": "Microsoft Edge", "firefox": "Firefox"}
+        bapp = bmap.get(browser.lower()) if browser else None
         try:
+            if url and bapp:
+                subprocess.run(["open", "-a", bapp, url], timeout=8, check=True)
+                return {"content": [{"type": "text", "text": f"Opened {target} in {bapp}."}]}
             if url:
                 subprocess.run(["open", url], timeout=8)
             else:
@@ -188,8 +223,9 @@ def _server(sdk):
 
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
-        tools=[see, click, type_text, scroll, open_app, remember, recall, add_task,
-               list_tasks, recall_recipe, save_recipe, build_capability])
+        tools=[see, click, type_text, press_key, clear_field, scroll, open_app,
+               remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
+               build_capability])
 
 
 # The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
@@ -220,8 +256,9 @@ When done, report in 2-3 sentences: what you found on the web, what you reused o
 built, and that it's tested."""
 
 
-_MCP_TOOLS = ["see", "click", "type_text", "scroll", "open_app", "remember", "recall",
-              "add_task", "list_tasks", "recall_recipe", "save_recipe", "build_capability"]
+_MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
+              "open_app", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
+              "save_recipe", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
@@ -235,6 +272,15 @@ SYSTEM = (
     "stop. Don't explore, don't call extra tools, don't re-check.\n"
     "- Only call `see` when the request is actually about the screen (click / read / "
     "'what's on my screen'). Skip it for chit-chat, math, and task/memory — it's slow.\n"
+    "TYPING & KEYS:\n"
+    "- Press keys with press_key, never by typing their name: backspace, enter, tab, "
+    "cmd+a. To REPLACE a field, clear_field (or press_key cmd+a) first, then type_text — "
+    "don't append.\n"
+    "- Phone numbers / digits: type ONLY digits. Convert spoken words yourself: "
+    "'double seven'=77, 'triple eight'=888, 'oh'=0. Never type words like 'double' or "
+    "'seven' into a number field.\n"
+    "- Use `see` to know the frontmost app, browser, and URL — never ask the user what "
+    "they can see on their own screen; you have screen access, use it.\n"
     "HOW TO REPLY (spoken aloud):\n"
     "- One short, natural sentence. Never mention tools, tool names, 'mcp', functions, or "
     "any internal mechanics — the user only hears the result. Say 'Added that to your "
