@@ -63,7 +63,8 @@ CASES = [
 
     # --- agent: local tools / automations / schedules ---
     ("schedule a follow up for Friday",             "agent"),
-    ("remind me to call the bank",                  "agent"),
+    # "remind me to X" is a TO-DO -> the tracking layer, not a background agent.
+    ("remind me to call the bank",                  "tasks"),
     ("send that email to Priya",                    "agent"),
 
     # --- research: web-grounded ---
