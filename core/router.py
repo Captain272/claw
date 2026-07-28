@@ -92,6 +92,13 @@ def classify(query):
     # submit. Getting this precedence wrong doesn't degrade the feature — it hides it.
     if autofill.parse_fill_request(low):
         return "autofill"
+    # TASKS / AGENDA — the tracking backbone. Explicit task commands ("add a task",
+    # "what's on my plate", "what's new today", "mark X done") win over every action
+    # heuristic so a task whose text mentions an action verb ("add a task to play the
+    # demo") isn't hijacked, and over recall/capture so "what are my tasks" isn't a
+    # memory lookup.
+    if _wants_tasks(low):
+        return "tasks"
     # BROWSER (CDP). Explicit web commands drive the DOM directly — exact, no pixel
     # guessing: "open a new tab", "go to github.com", "connect my browser", "what's on
     # this page". Clicking/typing in a connected browser is preferred inside _point/
@@ -582,6 +589,8 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         return _operate(query)
     if lane == "scroll":
         return _scroll(query)
+    if lane == "tasks":
+        return _tasks(query)
     if lane == "type":
         return _type_here(query, history=history)
     if lane == "screen":
@@ -1255,6 +1264,61 @@ def _browser(query):
         txt = br.read_text(1500).strip()
         return _msg(txt[:600] if txt else "The page has no readable text.")
     return _msg("I can open tabs, go to a URL, or read this page. What would you like?")
+
+
+_TASK_ADD_RE = re.compile(
+    r"^\s*(?:add|create|new|log)\s+(?:a\s+)?task\b[:\s]+(?P<a>.+)$"
+    r"|^\s*(?:put|add)\s+(?P<b>.+?)\s+(?:on|to)\s+(?:my\s+)?(?:list|to-?do list|tasks?)\b"
+    r"|^\s*(?:remind me to|i need to|i have to|i've got to|todo|to-do)\b[:\s]+(?P<c>.+)$",
+    re.IGNORECASE)
+_TASK_DONE_RE = re.compile(
+    r"^\s*(?:mark|check\s*off|complete|tick off)\s+(?P<a>.+?)(?:\s+(?:as\s+)?done)?\s*$"
+    r"|^\s*(?:i\s+)?(?:finished|completed|did|done with)\s+(?P<b>.+?)\s*$",
+    re.IGNORECASE)
+_TASK_LIST_RE = re.compile(
+    r"\b(?:my (?:tasks|to-?dos?)|task list|on my plate|what'?s? (?:on )?my (?:plate|list|day|agenda)"
+    r"|what (?:are|were) my (?:tasks|to-?dos?)|updates? (?:for )?today|what'?s new(?: today)?"
+    r"|brief me|briefing|my agenda|what should i (?:do|work on))\b",
+    re.IGNORECASE)
+
+
+def _wants_tasks(low):
+    return bool(_TASK_ADD_RE.search(low) or _TASK_DONE_RE.search(low)
+                or _TASK_LIST_RE.search(low))
+
+
+def _tasks(query):
+    """Task lane: add / complete / list+agenda, all backed by the vault Tasks.md."""
+    from . import tasks
+    low = query.lower()
+
+    def _msg(text):
+        return {"route": "tasks", "answer": text, "speak": text, "note_path": None}
+
+    m = _TASK_ADD_RE.search(query)
+    if m:
+        text = next((g for g in m.groups() if g), "").strip().rstrip(".")
+        due = None
+        dm = re.search(r"\bby\s+(\d{4}-\d{2}-\d{2})|\bdue\s+(\d{4}-\d{2}-\d{2})", query)
+        if dm:
+            due, text = (dm.group(1) or dm.group(2)), re.sub(r"\s*(by|due)\s+\d{4}-\d{2}-\d{2}", "", text).strip()
+        pri = "high" if re.search(r"\b(urgent|asap|high priority|important)\b", low) else None
+        t = tasks.add(text, due=due, priority=pri)
+        return _msg(f"Added: {t['text']}" if t else "What's the task?")
+
+    m = _TASK_DONE_RE.search(query)
+    if m and not _TASK_LIST_RE.search(low):
+        match = next((g for g in m.groups() if g), "").strip()
+        done = tasks.complete(match)
+        return _msg(f"Nice — marked done: {done['text']}" if done
+                    else f"I couldn't find an open task matching \"{match}\".")
+
+    # list / agenda
+    body, n = tasks.agenda()
+    if n == 0:
+        return _msg(body)
+    head = f"You have {n} thing{'s' if n != 1 else ''} on your plate.\n"
+    return _msg(head + body)
 
 
 def _wants_scroll(low):
