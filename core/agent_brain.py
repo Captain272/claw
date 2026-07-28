@@ -135,6 +135,36 @@ def _server(sdk):
         body, _ = tasks_mod.agenda()
         return {"content": [{"type": "text", "text": body}]}
 
+    @tool("recall_recipe",
+          "BEFORE working out a multi-step task, call this — you may have already learned "
+          "how to do it. Returns any saved procedure that matches; follow it, adapting to "
+          "what's on screen now. If nothing comes back, figure it out and then save it.",
+          _obj(task=1))
+    async def recall_recipe(args):
+        from . import recipes
+        hits = recipes.find(str(args.get("task", "")))
+        if not hits:
+            return {"content": [{"type": "text", "text":
+                    "no saved recipe — work it out, then save_recipe so next time is instant"}]}
+        txt = "\n\n".join(f"RECIPE '{h['name']}' (when: {h['trigger']}):\n{h['steps']}" for h in hits)
+        return {"content": [{"type": "text", "text": txt}]}
+
+    @tool("save_recipe",
+          "After you SUCCESSFULLY finish a non-trivial task (usually multi-step), save HOW "
+          "you did it so you never reinvent it. Write the steps at the tool level (open_app "
+          "X, click Y, type Z) — not pixel coordinates. name: a short label; when_to_use: "
+          "when this recipe applies; steps: the exact ordered steps you took.",
+          {"type": "object",
+           "properties": {"name": {"type": "string"}, "when_to_use": {"type": "string"},
+                          "steps": {"type": "string"}},
+           "required": ["name", "steps"]})
+    async def save_recipe(args):
+        from . import recipes
+        r = recipes.save(str(args.get("name", "")), str(args.get("when_to_use", "")),
+                         str(args.get("steps", "")))
+        return {"content": [{"type": "text", "text":
+                (f"saved how to '{r['name']}'") if r else "need a name and steps"}]}
+
     @tool("build_capability",
           "Use this ONLY when the user asks for something you genuinely cannot do with "
           "your other tools. It starts a background builder that FIRST searches the web "
@@ -159,7 +189,7 @@ def _server(sdk):
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
         tools=[see, click, type_text, scroll, open_app, remember, recall, add_task,
-               list_tasks, build_capability])
+               list_tasks, recall_recipe, save_recipe, build_capability])
 
 
 # The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
@@ -191,7 +221,7 @@ built, and that it's tested."""
 
 
 _MCP_TOOLS = ["see", "click", "type_text", "scroll", "open_app", "remember", "recall",
-              "add_task", "list_tasks", "build_capability"]
+              "add_task", "list_tasks", "recall_recipe", "save_recipe", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
@@ -210,6 +240,10 @@ SYSTEM = (
     "any internal mechanics — the user only hears the result. Say 'Added that to your "
     "list' or 'Done', not how you did it.\n"
     "- Answer plain questions directly in a few words; no tool needed for those.\n"
+    "LEARN & REUSE: before working out a multi-step task, call recall_recipe — you may "
+    "have already learned it. After you SUCCESSFULLY finish a non-trivial task, call "
+    "save_recipe with a short name, when it applies, and the exact steps you took, so "
+    "you never reinvent it. Prefer following a saved recipe over re-figuring.\n"
     "GROWING: if the user asks for something none of your tools can do, use "
     "`build_capability` — it searches the web for an existing solution first and builds "
     "one only if needed. Say you're on it; don't use it for things you can already do."
