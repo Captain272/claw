@@ -200,6 +200,28 @@ def _server(sdk):
         return {"content": [{"type": "text", "text":
                 (f"saved how to '{r['name']}'") if r else "need a name and steps"}]}
 
+    @tool("delegate_task",
+          "Hand a HEAVY multi-step job to a background worker that has full web + file "
+          "tools (research the web, go through a site and compile findings, draft "
+          "outreach). Use it for things too big for one interactive turn — e.g. 'go "
+          "through YC jobs, shortlist the best fits for me, and draft outreach'. It "
+          "researches and DRAFTS; it never sends email, posts, or sends connection "
+          "requests without the user approving. Returns immediately; results land in the "
+          "vault and the user is notified.", _obj(task=1))
+    async def delegate_task(args):
+        from . import jobs
+        task = str(args.get("task", "")).strip()
+        if not task:
+            return {"content": [{"type": "text", "text": "Describe the task first."}]}
+        try:
+            job_id = jobs.submit(_DELEGATE_PROMPT.format(task=task, profile=_identity_block()[:1500]),
+                                 label=f"task: {task[:40]}")
+            return {"content": [{"type": "text", "text":
+                    f"On it — working through that in the background (job {job_id}); "
+                    "the shortlist and drafts will land in your vault for you to review."}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"Couldn't start it: {e}"}]}
+
     @tool("build_capability",
           "Use this ONLY when the user asks for something you genuinely cannot do with "
           "your other tools. It starts a background builder that FIRST searches the web "
@@ -225,7 +247,7 @@ def _server(sdk):
         "claw", "1.0",
         tools=[see, click, type_text, press_key, clear_field, scroll, open_app,
                remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
-               build_capability])
+               delegate_task, build_capability])
 
 
 # The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
@@ -254,6 +276,32 @@ those, STOP and report exactly what's required instead of guessing.
 
 When done, report in 2-3 sentences: what you found on the web, what you reused or
 built, and that it's tested."""
+
+
+# The background worker for heavy research/outreach tasks. Knows WHO it's helping (the
+# user's profile) so drafts are personal. DRAFTS only — never sends/posts/connects.
+_DELEGATE_PROMPT = """You are Claw's background worker, doing a multi-step task for your user.
+
+WHO YOU'RE HELPING:
+{profile}
+
+THE TASK:
+{task}
+
+How to do it:
+- Use WebSearch/WebFetch to research — read the ACTUAL pages, don't guess. If it's a
+  jobs/companies page, go through the listings and shortlist the best fits for THIS
+  user based on their real background above (role, stack, interests).
+- Write the results as a clear Markdown note in the vault (~/Documents/Winterfell/claw/):
+  a ranked shortlist with why each fits, links, and — where the task asks for outreach —
+  a PERSONALIZED draft message per target that uses the user's real background to argue
+  fit. Include the person/company and where to find them (e.g. LinkedIn search URL).
+- DRAFTS ONLY. Do NOT send email, post anything, or send LinkedIn connection requests —
+  leave everything for the user to review and approve. No destructive commands, nothing
+  outside ~/.claw / the vault / this project, no spending, no credentials you weren't given.
+
+Report in a few sentences: how many fits you shortlisted, the top 2-3, and the vault
+file where the full list + drafts are saved."""
 
 
 _MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
@@ -324,15 +372,42 @@ def _ensure_loop():
     return _loop
 
 
+def _identity_block():
+    """The user's always-on profile — Tier 0 prose (USER.md) + the structured store.
+    The regex router injected this on every turn; the agentic brain must too, or it has
+    no idea who it's helping ('check your memory!')."""
+    parts = []
+    try:
+        from . import profile
+        if profile.exists():
+            prose = (profile.read() or "").strip()
+            if prose:
+                parts.append(prose[:2500])
+    except Exception:
+        pass
+    try:
+        from . import profile_store
+        s = (profile_store.summary() or "").strip()
+        if s:
+            parts.append("STRUCTURED PROFILE (name, email, phone, links, work — use "
+                         "these EXACT values for forms/outreach):\n" + s[:1500])
+    except Exception:
+        pass
+    return "\n\n".join(parts)
+
+
 async def _get_client():
     global _client
     if _client is None:
         sdk = _sdk()
+        identity = _identity_block()
+        system = SYSTEM + (f"\n\n=== WHO YOU'RE HELPING (your user) ===\n{identity}"
+                           if identity else "")
         opts = sdk.ClaudeAgentOptions(
             model=str(config.get("agentic_model", "haiku")),
             mcp_servers={"claw": _server(sdk)},
             allowed_tools=ALLOWED,
-            system_prompt=SYSTEM,
+            system_prompt=system,
             permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
             max_turns=int(config.get("agentic_max_turns", 8)),
             setting_sources=None,
