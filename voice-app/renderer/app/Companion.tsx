@@ -121,6 +121,7 @@ const LANE_TIPS: Record<string, string> = {
 export default function Companion({ triggerSignal }: { triggerSignal?: number }) {
   const [status, setStatus] = useState<Status>('idle')
   const [turns, setTurns] = useState<Turn[]>([])
+  const [draft, setDraft] = useState('')          // typed command (mic-free path)
   const [error, setError] = useState<string | null>(null)
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
   // Brain (Claw Core) liveness — pushed from the main process every ~15s.
@@ -793,6 +794,32 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
           )
         })}
       </div>
+
+      {/* typed input — the mic-free path. Voice mangles names, numbers and non-English
+          words (STT); typing is exact. Enter (or Send) runs the normal text path. */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          const t = draft.trim()
+          if (t) { sendText(t); setDraft('') }
+        }}
+        className="flex gap-2 mb-3"
+      >
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Type a command — exact, no mishearing…"
+          disabled={status === 'thinking' || status === 'speaking' || brainOnline === false}
+          className="titlebar-no-drag flex-1 min-w-0 px-3.5 py-2 rounded-full bg-surface-2 border border-border text-[13px] text-ink placeholder:text-ink-35 focus:outline-none focus:border-border-md transition-colors disabled:opacity-40"
+        />
+        <button
+          type="submit"
+          disabled={!draft.trim() || status === 'thinking' || status === 'speaking' || brainOnline === false}
+          className="titlebar-no-drag px-4 py-2 rounded-full bg-accent text-white text-[13px] font-semibold hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Send
+        </button>
+      </form>
 
       {/* control bar: mic button + waveform + status */}
       <div className="flex items-center gap-4 rounded-xl bg-cream-mid border border-border p-4">
