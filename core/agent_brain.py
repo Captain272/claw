@@ -306,7 +306,7 @@ file where the full list + drafts are saved."""
 
 _MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
               "open_app", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
-              "save_recipe", "build_capability"]
+              "save_recipe", "delegate_task", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
