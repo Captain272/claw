@@ -899,6 +899,18 @@ app.on('open-url', (event, url) => {
   }
 })
 
+// SINGLE INSTANCE. Without this, two launches (a relaunch racing the LaunchAgent, a
+// stray `open`) each spawn a full app + window — the "why am I seeing two windows" bug.
+// The second instance quits immediately and just focuses the first.
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const w = getMainWindow()
+    if (w) { if (w.isMinimized()) w.restore(); w.show(); w.focus() }
+  })
+}
+
 app.whenReady().then(() => {
   initDB()
   restoreSettings()
