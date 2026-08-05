@@ -309,7 +309,11 @@ _MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
               "save_recipe", "delegate_task", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
-ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + ["WebSearch"]
+# Built-in Claude Code tools the brain gets alongside its own: WebSearch + WebFetch let
+# it RESEARCH and READ the web (scrape a page, read docs) the way a coding agent does —
+# not by vision-clicking through it. Read/Grep/Glob let it inspect its own code/skills.
+ALLOWED = [f"mcp__claw__{t}" for t in _MCP_TOOLS] + [
+    "WebSearch", "WebFetch", "Read", "Grep", "Glob"]
 
 SYSTEM = (
     "You are Claw — a fast, warm macOS voice copilot. You can SEE the user's screen and "
@@ -347,9 +351,17 @@ SYSTEM = (
     "have already learned it. After you SUCCESSFULLY finish a non-trivial task, call "
     "save_recipe with a short name, when it applies, and the exact steps you took, so "
     "you never reinvent it. Prefer following a saved recipe over re-figuring.\n"
-    "GROWING: if the user asks for something none of your tools can do, use "
-    "`build_capability` — it searches the web for an existing solution first and builds "
-    "one only if needed. Say you're on it; don't use it for things you can already do."
+    "RESEARCH — READ, DON'T CLICK: to understand a web page, tool, doc, or link, FETCH "
+    "and READ it with WebFetch (and WebSearch to find things). THAT is how you 'go "
+    "through' a site — read its content in full, fast — never by vision-clicking around "
+    "it. Vision/click is only for operating the user's own apps. When the user shares a "
+    "URL and says 'look into this', WebFetch it and tell them what it is and how it could "
+    "help them.\n"
+    "SELF-IMPROVING — you are meant to get better on your own: when you find a tool, "
+    "library, MCP server, or integration that would help you serve the user, evaluate it "
+    "and INTEGRATE it with build_capability (it checks the web for an existing solution "
+    "first, then wires it in). Hand heavy multi-step research/outreach to delegate_task. "
+    "Find what helps, read it, build it — don't ask the user to do your homework."
 )
 
 
