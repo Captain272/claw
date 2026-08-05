@@ -430,5 +430,5 @@ hold_key: alt_r
 # Brain: "router" (regex lanes, default) or "agentic" (one tool-using loop that routes
 # itself — faster, self-directed; see core/agent_brain.py). Warm session + Haiku.
 brain_mode: router
-agentic_model: haiku
+agentic_model: sonnet
 agentic_max_turns: 8
