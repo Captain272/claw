@@ -515,11 +515,17 @@ SYSTEM = (
     "tools on their real browser: read_page to read it, web_click / web_type to act. "
     "These are exact and reliable — far better than `click` on a web page. If they report "
     "NOT_CONNECTED, call connect_browser once (it keeps the user's tabs and logins).\n"
+    "CONNECTORS: if a tool for a service is available to you (e.g. a Gmail, LinkedIn, "
+    "calendar, or Slack connector), USE it to do the task directly — it's more reliable "
+    "than driving the website. You still confirm before any OUTWARD action (sending an "
+    "email, sending a connection request, posting): draft it, show it, get their yes, then "
+    "act. Reading (inbox, events) needs no confirmation.\n"
     "SELF-IMPROVING — you are meant to get better on your own: when you find a tool, "
     "library, MCP server, or integration that would help you serve the user, evaluate it "
     "and INTEGRATE it with build_capability (it checks the web for an existing solution "
-    "first, then wires it in). Hand heavy multi-step research/outreach to delegate_task. "
-    "Find what helps, read it, build it — don't ask the user to do your homework."
+    "first, then wires it in — new connectors auto-load from ~/.claw/mcp.json). Hand heavy "
+    "multi-step research/outreach to delegate_task. Find what helps, read it, build it — "
+    "don't ask the user to do your homework."
 )
 
 
@@ -575,6 +581,40 @@ def _identity_block():
     return "\n\n".join(parts)
 
 
+def _external_mcp():
+    """User-added MCP connectors from ~/.claw/mcp.json (Gmail, LinkedIn, Slack, a calendar
+    …). Any server listed here is merged into the brain's warm session and its tools are
+    allowed — so a connector the user, or build_capability, drops in is instantly usable
+    without touching this code. Keyless still holds: these carry the USER's own service
+    tokens, never an LLM API key. Returns (servers_dict, allowed_tool_patterns)."""
+    import json
+    import os
+    path = os.path.expanduser("~/.claw/mcp.json")
+    if not os.path.exists(path):
+        return {}, []
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+    except Exception as e:
+        log.warning("agentic: ~/.claw/mcp.json unreadable — skipping (%s)", e)
+        return {}, []
+    servers = data.get("mcpServers") or data.get("servers") or data
+    if not isinstance(servers, dict):
+        return {}, []
+    out, allow = {}, []
+    for name, cfg in servers.items():
+        if not isinstance(cfg, dict) or name == "claw":
+            continue
+        c = dict(cfg)
+        if "type" not in c:                       # normalize to the SDK's transport shape
+            c["type"] = "stdio" if "command" in c else c.get("transport", "http")
+        out[name] = c
+        allow.append(f"mcp__{name}")              # allow the whole connector
+    if out:
+        log.info("agentic: external MCP connectors: %s", ", ".join(out))
+    return out, allow
+
+
 async def _get_client():
     global _client
     if _client is None:
@@ -582,19 +622,33 @@ async def _get_client():
         identity = _identity_block()
         system = SYSTEM + (f"\n\n=== WHO YOU'RE HELPING (your user) ===\n{identity}"
                            if identity else "")
-        opts = sdk.ClaudeAgentOptions(
-            model=str(config.get("agentic_model", "haiku")),
-            mcp_servers={"claw": _server(sdk)},
-            allowed_tools=ALLOWED,
-            system_prompt=system,
-            permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
-            max_turns=int(config.get("agentic_max_turns", 8)),
-            setting_sources=None,
-        )
-        c = sdk.ClaudeSDKClient(options=opts)
-        await c.connect()
+        ext_servers, ext_allow = _external_mcp()
+
+        def _opts(servers, allowed):
+            return sdk.ClaudeAgentOptions(
+                model=str(config.get("agentic_model", "haiku")),
+                mcp_servers=servers,
+                allowed_tools=allowed,
+                system_prompt=system,
+                permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
+                max_turns=int(config.get("agentic_max_turns", 8)),
+                setting_sources=None,
+            )
+
+        try:
+            c = sdk.ClaudeSDKClient(options=_opts(
+                {"claw": _server(sdk), **ext_servers}, ALLOWED + ext_allow))
+            await c.connect()
+        except Exception as e:
+            # a bad external connector must never sink the whole brain — fall back to our
+            # own tools only, so voice keeps working.
+            if not ext_servers:
+                raise
+            log.warning("agentic: external MCP failed (%s) — starting with claw tools only", e)
+            c = sdk.ClaudeSDKClient(options=_opts({"claw": _server(sdk)}, ALLOWED))
+            await c.connect()
         _client = c
-        log.info("agentic: warm session connected (model=%s)", opts.model)
+        log.info("agentic: warm session connected (model=%s)", str(config.get("agentic_model", "haiku")))
     return _client
 
 
