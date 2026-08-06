@@ -104,6 +104,17 @@ def _server(sdk):
         ok = driver.scroll(str(args.get("direction", "down")))
         return {"content": [{"type": "text", "text": "scrolled" if ok else "scroll failed"}]}
 
+    @tool("media_control",
+          "Control media playback SYSTEM-WIDE — works for VLC, YouTube, Spotify, Music, "
+          "QuickTime even when the app isn't focused. action: 'playpause' (play or pause "
+          "whatever's playing), 'next', 'previous', 'volup', 'voldown', 'mute'. For "
+          "play/pause/skip use this; to play a SPECIFIC video, open_app the site then "
+          "click the video by title.", _obj(action=1))
+    async def media_control(args):
+        ok = pointer.media_key(str(args.get("action", "playpause")))
+        return {"content": [{"type": "text", "text":
+                (str(args.get("action")) + " ✓") if ok else "media control failed"}]}
+
     @tool("open_app",
           "Open an app OR a website — reliably, via the system opener (no clicking, no "
           "cursor move). target: a website name/URL ('youtube', 'linkedin.com') opens in "
@@ -245,7 +256,8 @@ def _server(sdk):
 
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
-        tools=[see, click, type_text, press_key, clear_field, scroll, open_app,
+        tools=[see, click, type_text, press_key, clear_field, scroll, media_control,
+               open_app,
                remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
                delegate_task, build_capability])
 
@@ -305,7 +317,7 @@ file where the full list + drafts are saved."""
 
 
 _MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
-              "open_app", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
+              "media_control", "open_app", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
               "save_recipe", "delegate_task", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.

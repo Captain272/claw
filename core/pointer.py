@@ -602,6 +602,36 @@ def press_key(spec):
     return True
 
 
+# macOS hardware media keys (NX_KEYTYPE_*). These control whatever app owns media —
+# VLC, YouTube, Spotify, Music, QuickTime — WITHOUT it being frontmost or focused, so
+# "play/pause" and "next" work regardless of what the user is looking at.
+_MEDIA_KEYS = {"playpause": 16, "play": 16, "pause": 16, "next": 17, "previous": 18,
+               "prev": 18, "fast": 19, "rewind": 20, "volup": 0, "voldown": 1, "mute": 7}
+
+
+def media_key(name="playpause"):
+    """Send a system media key (play/pause, next, previous, volume). True on success."""
+    code = _MEDIA_KEYS.get(str(name).lower().replace(" ", ""))
+    if code is None:
+        return False
+    try:
+        from AppKit import NSEvent
+        import Quartz
+    except Exception:
+        return False
+    try:
+        for down in (True, False):
+            flags = 0xa00 if down else 0xb00
+            data1 = (code << 16) | ((0xa if down else 0xb) << 8)
+            ev = NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                14, (0, 0), flags, 0, 0, None, 8, data1, -1)   # 14=NSSystemDefined, subtype 8=media
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev.CGEvent())
+        return True
+    except Exception as e:
+        log.warning("media_key %r failed: %s", name, e)
+        return False
+
+
 def clear_focused():
     """⌘A then Delete — empty the focused field before typing, so a fill never
     APPENDS to whatever was already sitting in the box."""
