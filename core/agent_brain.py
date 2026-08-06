@@ -55,22 +55,37 @@ def _server(sdk):
             ctx = screen.context_line() or ""
         except Exception:
             ctx = ""
-        shot = pointer.screenshot()
-        els = pointer.ocr_all(shot)[:30] if shot else []
         # Lead with the frontmost app + window + URL so the model KNOWS which browser/app
         # it's in and never has to ask the user 'is this Chrome or Brave?'.
         head = f"FRONTMOST APP / WINDOW / URL: {ctx}" if ctx else "FRONTMOST: (unknown)"
-        on = "\n".join(f"- {e['label']}" for e in els if e.get("label"))
-        body = (head + "\n\nVISIBLE TEXT:\n" + on).strip()
-        return {"content": [{"type": "text", "text": body[:2000] or head}]}
+        # Prefer the STRUCTURED accessibility tree (exact element text + role) — the clean,
+        # exact perception a coding agent gets from reading a file, via cua-driver. Fall
+        # back to OCR only when AX is empty (a canvas/game/remote screen with no AX surface).
+        app, els = driver.ax_elements(limit=45)
+        if els:
+            lines = [f"- [{str(e['role']).replace('AX','')}] {e['label']}"
+                     for e in els if e.get("label")]
+            body = (head + "\n\nON SCREEN (accessibility tree — exact):\n" + "\n".join(lines)).strip()
+        else:
+            shot = pointer.screenshot()
+            ocr = pointer.ocr_all(shot)[:30] if shot else []
+            on = "\n".join(f"- {e['label']}" for e in ocr if e.get("label"))
+            body = (head + "\n\nVISIBLE TEXT (OCR):\n" + on).strip()
+        return {"content": [{"type": "text", "text": body[:2200] or head}]}
 
     @tool("click",
           "Click something on screen by its visible text or a short description. Runs in "
           "the BACKGROUND — the user's cursor does not move.", _obj(target=1))
     async def click(args):
-        r = pointer.point_to(str(args.get("target", "")), click=True)
+        target = str(args.get("target", ""))
+        # STRUCTURED path first: match the target against real accessibility elements and
+        # click by element (exact, no vision guess, no cursor move). Fall back to the
+        # vision/OCR pointer only when there's no confident AX match.
+        if driver.click_element(target):
+            return {"content": [{"type": "text", "text": "clicked " + target}]}
+        r = pointer.point_to(target, click=True)
         ok = r.get("found") and not r.get("actuation_failed")
-        msg = ("clicked " + r.get("label", "")) if ok else ("could not find " + str(args.get("target")))
+        msg = ("clicked " + r.get("label", "")) if ok else ("could not find " + target)
         return {"content": [{"type": "text", "text": msg}]}
 
     @tool("type_text",

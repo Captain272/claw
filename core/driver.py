@@ -186,6 +186,107 @@ def scroll(direction="down", amount=3, by="line"):
         return False
 
 
+_SYS_CHROME = {"WindowManager", "Dock", "Window Server", "Control Center",
+               "Notification Center", "Spotlight", "CursorUIViewService",
+               "ThemeWidgetControlViewService", "WallpaperAgent", "Claw"}
+
+
+def _front_window():
+    """(pid, window_id, app_name) of the frontmost real on-screen window. Anchored on the
+    OS's own notion of the frontmost app (osascript), not z-order guessing — the top of the
+    window list is system chrome. This is the anchor for AX perception: the STRUCTURED,
+    exact view of the screen (like a coding agent reading a file) instead of an OCR guess."""
+    if not (enabled() and ensure_daemon()):
+        return None
+    try:
+        d = _call("list_windows", {})
+        wins = d if isinstance(d, list) else d.get("windows", [])
+    except Exception as e:
+        log.warning("cua: _front_window failed: %s", e)
+        return None
+
+    def best_window_for(pred, need_title=True):
+        cand = [w for w in wins if w.get("is_on_screen") and w.get("pid")
+                and w.get("window_id") and pred(w)
+                and (not need_title or (w.get("title") or "").strip())]
+        cand.sort(key=lambda w: w.get("z_index", -1), reverse=True)   # higher z = more front
+        return cand[0] if cand else None
+
+    fpid = _frontmost_pid()
+    if fpid:
+        w = best_window_for(lambda w: w.get("pid") == fpid, need_title=False)
+        if w:
+            return w.get("pid"), w.get("window_id"), w.get("app_name")
+    # fallback: front-most non-chrome titled window
+    w = best_window_for(lambda w: w.get("app_name") not in _SYS_CHROME)
+    if w:
+        return w.get("pid"), w.get("window_id"), w.get("app_name")
+    return None
+
+
+def ax_elements(limit=60):
+    """The frontmost window's AX elements — structured [{index, role, label}], the exact
+    text of what's on screen. Returns (app_name, elements) or (None, [])."""
+    fw = _front_window()
+    if not fw:
+        return None, []
+    pid, wid, app = fw
+    try:
+        d = _call("get_window_state", {"pid": pid, "window_id": wid})
+        els = [{"index": e.get("element_index"), "role": e.get("role"),
+                "label": (e.get("label") or "").strip()}
+               for e in d.get("elements", []) if (e.get("label") or "").strip()]
+        return app, els[:limit]
+    except Exception:
+        return app, []
+
+
+def click_element(target):
+    """Click the AX element whose label best matches `target` — structured, exact, no
+    vision guess, no cursor move. True on success, False if no confident match (caller
+    then falls back to the vision path)."""
+    fw = _front_window()
+    if not fw:
+        return False
+    pid, wid, _app = fw
+    try:
+        d = _call("get_window_state", {"pid": pid, "window_id": wid})
+        els = d.get("elements", [])
+    except Exception:
+        return False
+    import difflib
+    t = (target or "").lower().strip()
+    best, best_score = None, 0.0
+    for e in els:
+        lbl = (e.get("label") or "").lower().strip()
+        if not lbl:
+            continue
+        if t == lbl:
+            score = 1.0
+        elif t in lbl:            # target fully inside label — tighter label = better
+            score = 0.7 + 0.3 * (len(t) / max(len(lbl), 1))
+        elif lbl in t:            # label fully inside target
+            score = 0.7 + 0.3 * (len(lbl) / max(len(t), 1))
+        else:
+            score = difflib.SequenceMatcher(None, t, lbl).ratio()
+        # a clickable role is a strong hint
+        if e.get("role") in ("AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton"):
+            score += 0.05
+        if score > best_score:
+            best, best_score = e, score
+    if not best or best_score < 0.6:
+        return False
+    try:
+        r = _call("click", {"pid": pid, "window_id": wid, "element_index": best.get("element_index")})
+        ok = not r.get("error")
+        log.info("cua: AX click %r -> %r role=%s score=%.2f ok=%s", target,
+                 best.get("label"), best.get("role"), best_score, ok)
+        return ok
+    except Exception as e:
+        log.warning("cua: AX click failed: %s", e)
+        return False
+
+
 def launch_app(name=None, bundle_id=None):
     """Launch an app in the BACKGROUND (it does not steal foreground). True on success."""
     if not (enabled() and ensure_daemon()):
