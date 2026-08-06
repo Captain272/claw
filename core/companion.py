@@ -21,6 +21,7 @@ Reliability bits worth knowing:
 """
 import collections
 import functools
+import random
 import re
 import subprocess
 import sys
@@ -204,11 +205,21 @@ def run(wake=False):
         tts.warm()   # load the neural voice now, not on the first reply
     except Exception as e:
         print(f"[companion] TTS warm failed (will lazy-load): {e}", flush=True)
+    cfg = config.load()
     if wake:
-        words = config.load().get("wake_words", ["hey claw"])
-        tts.speak(f"Say {words[0]} when you need me.", blocking=True)
+        words = cfg.get("wake_words", ["hey claw"])
+        tts.speak(f"I'm here — just say {words[0]}.", blocking=True)
     else:
-        tts.speak("I'm listening.", blocking=True)
+        greet = cfg.get("greeting")   # let the user set their own opener
+        if not greet:
+            greet = random.choice([
+                "Hey! What are we doing?",
+                "Hey — what do you need?",
+                "Right here. What's up?",
+                "Yep, I'm all ears.",
+                "Hey, what can I get done for you?",
+            ])
+        tts.speak(greet, blocking=True)
     history = []
     threshold = None
     cfg = config.load()

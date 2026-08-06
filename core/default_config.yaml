@@ -427,6 +427,10 @@ port: 8848
 mic_index: "0"
 hold_key: alt_r
 
+# Spoken opener when Claw starts listening. Leave blank to rotate a few warm greetings;
+# set a phrase to force your own (e.g. "Yo." or "Ready when you are.").
+greeting: ""
+
 # Turn-taking VAD: a real speech model (WebRTC VAD) tells voiced speech from music/noise/
 # Claw's own voice, so barge-in and endpointing are robust. 0=most sensitive (more speech),
 # 3=most aggressive (rejects more noise). Falls back to a pure energy gate if webrtcvad
