@@ -173,6 +173,97 @@ def _server(sdk):
             except Exception as e:
                 return {"content": [{"type": "text", "text": f"Couldn't open {target}: {e}"}]}
 
+    # ── DOM-exact web control (the user's REAL browser, session preserved, via CDP) ──
+    # WebFetch reads the public web. These read/act on the page the user is signed into —
+    # the exact DOM (browser-use style), not a vision guess. Retires blind web clicking.
+    def _browser_app():
+        try:
+            fw = driver._front_window()
+            app = fw[2] if fw else ""
+        except Exception:
+            app = ""
+        return app if app in ("Google Chrome", "Brave Browser", "Microsoft Edge") else "Brave Browser"
+
+    def _web_ready():
+        from . import browser
+        if browser.available():
+            return True, ""
+        try:                                  # attach without killing anything
+            browser.ensure_browser(app=_browser_app(), quit_running=False)
+            return True, ""
+        except Exception as e:
+            return False, str(e)
+
+    @tool("connect_browser",
+          "Connect to the user's REAL browser so you can read and control web pages at the "
+          "DOM level — exact and reliable, better than clicking pixels. This relaunches "
+          "their browser in connected mode; their logins, tabs and session are KEPT (they "
+          "live in the profile). Call this once if read_page / web_click / web_type report "
+          "NOT_CONNECTED. browser (optional): 'Google Chrome' or 'Brave Browser'.",
+          _obj(browser_opt=1))
+    async def connect_browser(args):
+        from . import browser
+        bmap = {"chrome": "Google Chrome", "google chrome": "Google Chrome",
+                "brave": "Brave Browser", "brave browser": "Brave Browser",
+                "edge": "Microsoft Edge"}
+        app = bmap.get(str(args.get("browser", "")).strip().lower()) or _browser_app()
+        try:
+            browser.ensure_browser(app=app, quit_running=True)
+            return {"content": [{"type": "text", "text":
+                    f"Connected to {app} — your tabs and logins are intact."}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"couldn't connect the browser: {e}"}]}
+
+    @tool("read_page",
+          "Read the FULL text of the web page the user is looking at in THEIR browser — "
+          "use this for pages behind a login or that WebFetch can't reach (their real, "
+          "signed-in session). Returns the page's visible text.", _obj())
+    async def read_page(args):
+        from . import browser
+        ok, msg = _web_ready()
+        if not ok:
+            return {"content": [{"type": "text", "text":
+                    f"NOT_CONNECTED — call connect_browser first ({msg})"}]}
+        try:
+            return {"content": [{"type": "text", "text": browser.read_text(6000) or "(page is empty)"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"couldn't read the page: {e}"}]}
+
+    @tool("web_click",
+          "Click something on the CURRENT web page by its visible text/label — a DOM click "
+          "(exact, no cursor move). Use this on web pages instead of `click`. Reports "
+          "NOT_CONNECTED if the browser isn't connected yet.", _obj(target=1))
+    async def web_click(args):
+        from . import browser
+        ok, msg = _web_ready()
+        if not ok:
+            return {"content": [{"type": "text", "text":
+                    f"NOT_CONNECTED — call connect_browser first ({msg})"}]}
+        try:
+            r = browser.click(str(args.get("target", "")))
+            return {"content": [{"type": "text", "text":
+                    ("clicked " + r.get("label", "")) if r.get("found")
+                    else "no matching element on the page"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"web click failed: {e}"}]}
+
+    @tool("web_type",
+          "Type into a field on the CURRENT web page (fires real input events so the site "
+          "reacts). into (optional): the field's label/placeholder to focus first; omit to "
+          "type into the already-focused field.", _obj(text=1, into_opt=1))
+    async def web_type(args):
+        from . import browser
+        ok, msg = _web_ready()
+        if not ok:
+            return {"content": [{"type": "text", "text":
+                    f"NOT_CONNECTED — call connect_browser first ({msg})"}]}
+        try:
+            r = browser.type_text(str(args.get("text", "")), into=(args.get("into") or None))
+            return {"content": [{"type": "text", "text":
+                    "typed" if r.get("found") else "couldn't find that field on the page"}]}
+        except Exception as e:
+            return {"content": [{"type": "text", "text": f"web type failed: {e}"}]}
+
     @tool("remember", "Save a durable fact about the user for later.", _obj(fact=1))
     async def remember(args):
         memory.capture_fact(str(args.get("fact", "")))
@@ -272,7 +363,7 @@ def _server(sdk):
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
         tools=[see, click, type_text, press_key, clear_field, scroll, media_control,
-               open_app,
+               open_app, connect_browser, read_page, web_click, web_type,
                remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
                delegate_task, build_capability])
 
@@ -332,7 +423,8 @@ file where the full list + drafts are saved."""
 
 
 _MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
-              "media_control", "open_app", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
+              "media_control", "open_app", "connect_browser", "read_page", "web_click",
+              "web_type", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
               "save_recipe", "delegate_task", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
@@ -384,6 +476,12 @@ SYSTEM = (
     "it. Vision/click is only for operating the user's own apps. When the user shares a "
     "URL and says 'look into this', WebFetch it and tell them what it is and how it could "
     "help them.\n"
+    "WEB PAGES — DOM, NOT PIXELS: for the PUBLIC web (docs, articles, a shared link), "
+    "WebFetch it. For the user's OWN signed-in pages (their Gmail, LinkedIn, a dashboard "
+    "behind a login) or to ACT on a page (click a real button, fill a form), use the DOM "
+    "tools on their real browser: read_page to read it, web_click / web_type to act. "
+    "These are exact and reliable — far better than `click` on a web page. If they report "
+    "NOT_CONNECTED, call connect_browser once (it keeps the user's tabs and logins).\n"
     "SELF-IMPROVING — you are meant to get better on your own: when you find a tool, "
     "library, MCP server, or integration that would help you serve the user, evaluate it "
     "and INTEGRATE it with build_capability (it checks the web for an existing solution "
