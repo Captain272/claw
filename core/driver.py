@@ -224,21 +224,47 @@ def _front_window():
     return None
 
 
-def ax_elements(limit=60):
-    """The frontmost window's AX elements — structured [{index, role, label}], the exact
-    text of what's on screen. Returns (app_name, elements) or (None, [])."""
+def ax_snapshot(limit=60):
+    """A structured snapshot of the frontmost window: {app, pid, window_id, elements:
+    [{index, role, label}]}. `index` is cua-driver's stable element_index — the 'mark'
+    the model can click by (Set-of-Marks). None if no window is readable."""
     fw = _front_window()
     if not fw:
-        return None, []
+        return None
     pid, wid, app = fw
     try:
         d = _call("get_window_state", {"pid": pid, "window_id": wid})
         els = [{"index": e.get("element_index"), "role": e.get("role"),
                 "label": (e.get("label") or "").strip()}
                for e in d.get("elements", []) if (e.get("label") or "").strip()]
-        return app, els[:limit]
     except Exception:
-        return app, []
+        els = []
+    return {"app": app, "pid": pid, "window_id": wid, "elements": els[:limit]}
+
+
+def ax_elements(limit=60):
+    """The frontmost window's AX elements — structured [{index, role, label}], the exact
+    text of what's on screen. Returns (app_name, elements) or (None, [])."""
+    snap = ax_snapshot(limit)
+    if not snap:
+        return None, []
+    return snap["app"], snap["elements"]
+
+
+def click_at(pid, window_id, element_index):
+    """Click one AX element by its (pid, window_id, element_index) — the exact mark from a
+    prior ax_snapshot. Background, no cursor move. True on success."""
+    if not (enabled() and ensure_daemon()):
+        return False
+    try:
+        r = _call("click", {"pid": pid, "window_id": window_id, "element_index": element_index})
+        ok = not r.get("error")
+        log.info("cua: click_at pid=%s win=%s idx=%s -> %s", pid, window_id, element_index,
+                 "ok" if ok else r)
+        return ok
+    except Exception as e:
+        log.warning("cua: click_at failed: %s", e)
+        return False
 
 
 def click_element(target):

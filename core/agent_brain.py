@@ -45,6 +45,10 @@ def _server(sdk):
     from . import driver, memory, pointer
     from . import tasks as tasks_mod
 
+    # Set-of-Marks: `see` numbers the on-screen elements and caches the snapshot here;
+    # `click_index` clicks a number back — exact, no text guessing.
+    marks = {"snap": None}
+
     @tool("see",
           "Read what is on the user's screen right NOW: frontmost app, window title, "
           "URL, and the visible text elements. Call this before acting on screen so you "
@@ -59,19 +63,44 @@ def _server(sdk):
         # it's in and never has to ask the user 'is this Chrome or Brave?'.
         head = f"FRONTMOST APP / WINDOW / URL: {ctx}" if ctx else "FRONTMOST: (unknown)"
         # Prefer the STRUCTURED accessibility tree (exact element text + role) — the clean,
-        # exact perception a coding agent gets from reading a file, via cua-driver. Fall
-        # back to OCR only when AX is empty (a canvas/game/remote screen with no AX surface).
-        app, els = driver.ax_elements(limit=45)
+        # exact perception a coding agent gets from reading a file, via cua-driver. Number
+        # every element (Set-of-Marks) so the model can click_index a number back exactly.
+        # Fall back to OCR only when AX is empty (a canvas/game/remote screen, no AX).
+        snap = driver.ax_snapshot(limit=45)
+        els = snap["elements"] if snap else []
         if els:
-            lines = [f"- [{str(e['role']).replace('AX','')}] {e['label']}"
-                     for e in els if e.get("label")]
-            body = (head + "\n\nON SCREEN (accessibility tree — exact):\n" + "\n".join(lines)).strip()
+            marks["snap"] = snap
+            lines = [f"{i + 1}. [{str(e['role']).replace('AX', '')}] {e['label']}"
+                     for i, e in enumerate(els)]
+            body = (head + "\n\nON SCREEN (numbered — click a number with click_index):\n"
+                    + "\n".join(lines)).strip()
         else:
+            marks["snap"] = None
             shot = pointer.screenshot()
             ocr = pointer.ocr_all(shot)[:30] if shot else []
             on = "\n".join(f"- {e['label']}" for e in ocr if e.get("label"))
             body = (head + "\n\nVISIBLE TEXT (OCR):\n" + on).strip()
         return {"content": [{"type": "text", "text": body[:2200] or head}]}
+
+    @tool("click_index",
+          "Click an on-screen element by its NUMBER from the last `see` list — the most "
+          "reliable click (exact element, no text guessing, no cursor move). Call `see` "
+          "first to get the numbers, then click_index with the number you want.",
+          _obj(number=1))
+    async def click_index(args):
+        snap = marks.get("snap")
+        try:
+            n = int(str(args.get("number", "")).strip())
+        except ValueError:
+            n = 0
+        els = snap["elements"] if snap else []
+        if not els or n < 1 or n > len(els):
+            return {"content": [{"type": "text", "text":
+                    "that number isn't on the current screen — call see first"}]}
+        e = els[n - 1]
+        ok = driver.click_at(snap["pid"], snap["window_id"], e["index"])
+        return {"content": [{"type": "text", "text":
+                ("clicked " + e["label"]) if ok else "click failed"}]}
 
     @tool("click",
           "Click something on screen by its visible text or a short description. Runs in "
@@ -362,7 +391,8 @@ def _server(sdk):
 
     return sdk.create_sdk_mcp_server(
         "claw", "1.0",
-        tools=[see, click, type_text, press_key, clear_field, scroll, media_control,
+        tools=[see, click, click_index, type_text, press_key, clear_field, scroll,
+               media_control,
                open_app, connect_browser, read_page, web_click, web_type,
                remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
                delegate_task, build_capability])
@@ -422,7 +452,8 @@ Report in a few sentences: how many fits you shortlisted, the top 2-3, and the v
 file where the full list + drafts are saved."""
 
 
-_MCP_TOOLS = ["see", "click", "type_text", "press_key", "clear_field", "scroll",
+_MCP_TOOLS = ["see", "click", "click_index", "type_text", "press_key", "clear_field",
+              "scroll",
               "media_control", "open_app", "connect_browser", "read_page", "web_click",
               "web_type", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
               "save_recipe", "delegate_task", "build_capability"]
@@ -461,6 +492,8 @@ SYSTEM = (
     "'seven' into a number field.\n"
     "- Use `see` to know the frontmost app, browser, and URL — never ask the user what "
     "they can see on their own screen; you have screen access, use it.\n"
+    "- CLICKING a native app: `see` numbers every element; then click_index that number — "
+    "it's the exact, reliable click. Use `click` (by text) only when you haven't run see.\n"
     "HOW TO REPLY (spoken aloud):\n"
     "- One short, natural sentence. Never mention tools, tool names, 'mcp', functions, or "
     "any internal mechanics — the user only hears the result. Say 'Added that to your "

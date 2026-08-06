@@ -60,6 +60,65 @@ def test_disabled_via_config_is_a_clean_noop(monkeypatch):
     assert driver.click(1, 1) is False
 
 
+def test_front_window_prefers_frontmost_pid(monkeypatch):
+    _mock(monkeypatch, {"list_windows": {"windows": [
+        {"app_name": "WindowManager", "is_on_screen": True, "pid": 1, "window_id": 9,
+         "layer": 0, "z_index": 9999, "title": "App Icon Window"},
+        {"app_name": "Cursor", "is_on_screen": True, "pid": 628, "window_id": 92,
+         "layer": 0, "z_index": 1000, "title": "core.py"},
+    ]}})
+    monkeypatch.setattr(driver, "_frontmost_pid", lambda: 628)
+    assert driver._front_window() == (628, 92, "Cursor")
+
+
+def test_ax_snapshot_shapes_elements(monkeypatch):
+    _mock(monkeypatch, {
+        "list_windows": {"windows": [
+            {"app_name": "Cursor", "is_on_screen": True, "pid": 628, "window_id": 92,
+             "layer": 0, "z_index": 1000, "title": "core.py"}]},
+        "get_window_state": {"elements": [
+            {"element_index": 0, "role": "AXButton", "label": "Save"},
+            {"element_index": 1, "role": "AXStaticText", "label": ""},   # dropped (no label)
+            {"element_index": 2, "role": "AXLink", "label": "Docs"}]}})
+    monkeypatch.setattr(driver, "_frontmost_pid", lambda: 628)
+    snap = driver.ax_snapshot()
+    assert snap["app"] == "Cursor" and snap["pid"] == 628 and snap["window_id"] == 92
+    assert [e["label"] for e in snap["elements"]] == ["Save", "Docs"]
+
+
+def test_click_element_matches_best_label(monkeypatch):
+    calls = _mock(monkeypatch, {
+        "list_windows": {"windows": [
+            {"app_name": "Cursor", "is_on_screen": True, "pid": 628, "window_id": 92,
+             "layer": 0, "z_index": 1000, "title": "x"}]},
+        "get_window_state": {"elements": [
+            {"element_index": 5, "role": "AXButton", "label": "System Settings…"},
+            {"element_index": 6, "role": "AXCheckBox", "label": "Settings"}]},
+        "click": {"ok": True}})
+    monkeypatch.setattr(driver, "_frontmost_pid", lambda: 628)
+    assert driver.click_element("system settings") is True
+    payload = json.loads([c for c in calls if "call" in c and "click" == c[c.index("call") + 1]][-1][-1])
+    assert payload["element_index"] == 5      # tighter match wins over bare "Settings"
+
+
+def test_click_element_no_confident_match_returns_false(monkeypatch):
+    _mock(monkeypatch, {
+        "list_windows": {"windows": [
+            {"app_name": "Cursor", "is_on_screen": True, "pid": 628, "window_id": 92,
+             "layer": 0, "z_index": 1000, "title": "x"}]},
+        "get_window_state": {"elements": [
+            {"element_index": 6, "role": "AXCheckBox", "label": "Source"}]}})
+    monkeypatch.setattr(driver, "_frontmost_pid", lambda: 628)
+    assert driver.click_element("about this mac") is False     # falls back to vision
+
+
+def test_click_at_clicks_exact_element(monkeypatch):
+    calls = _mock(monkeypatch, {"click": {"ok": True}})
+    assert driver.click_at(628, 92, 5) is True
+    payload = json.loads([c for c in calls if "call" in c][-1][-1])
+    assert payload == {"pid": 628, "window_id": 92, "element_index": 5}
+
+
 def test_secret_typing_never_routes_through_cua_driver(monkeypatch):
     # pointer.type_value(sensitive=True) must NOT call cua-driver (argv leak)
     import core.pointer as pointer
