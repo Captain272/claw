@@ -29,7 +29,7 @@ import wave
 
 import numpy as np
 
-from . import config, router, stt, tts
+from . import config, router, stt, tts, vad
 
 # Audio format (matches parakeet's expected input)
 RATE = 16000
@@ -130,10 +130,12 @@ def _calibrate(proc, ms=500):
     return max(floor * ENERGY_MARGIN, 120.0)  # absolute floor so dead-silent rooms still gate
 
 
-def _record_turn(proc, threshold):
+def _record_turn(proc, threshold, gate=None):
     """
     Block until one utterance completes. Returns raw PCM bytes, or b"" on idle timeout.
     Barge-in: if the user starts talking while Claw is speaking, the speech is killed.
+    `gate` is a vad.SpeechGate — a real speech model that rejects music/noise/Claw's own
+    voice that raw energy would mistake for speech; falls back to energy when absent.
     """
     speech = []
     pre = collections.deque(maxlen=START_SPEECH_FRAMES)  # roll-in before commit
@@ -148,8 +150,10 @@ def _record_turn(proc, threshold):
         if len(f) != FRAME_BYTES:
             break
         # while Claw is talking, demand more energy so its own voice can't trip the gate
-        gate = threshold * (BARGE_MULT if tts.is_speaking() else 1.0)
-        loud = _rms(f) > gate
+        thresh = threshold * (BARGE_MULT if tts.is_speaking() else 1.0)
+        energy = _rms(f)
+        # energy clears the floor AND (if we have a VAD) it's actually voiced speech
+        loud = gate.is_speech(f, energy, thresh) if gate else (energy > thresh)
 
         if not speaking:
             idle_ms += FRAME_MS
@@ -207,6 +211,8 @@ def run(wake=False):
         tts.speak("I'm listening.", blocking=True)
     history = []
     threshold = None
+    cfg = config.load()
+    gate = vad.SpeechGate(RATE, aggressiveness=int(cfg.get("vad_aggressiveness", 2)))
 
     while True:
         proc = _open_mic()
@@ -215,8 +221,9 @@ def run(wake=False):
                 # calibrate once, while nothing is being spoken — recalibrating
                 # every turn would sample Claw's own (async) voice
                 threshold = _calibrate(proc)
-                print(f"[companion] listening (threshold={threshold:.0f}) …", flush=True)
-            pcm = _record_turn(proc, threshold)
+                print(f"[companion] listening (threshold={threshold:.0f}, "
+                      f"vad={'neural' if gate.neural else 'energy'}) …", flush=True)
+            pcm = _record_turn(proc, threshold, gate)
         finally:
             proc.terminate()
             try:

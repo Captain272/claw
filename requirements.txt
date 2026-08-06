@@ -46,3 +46,7 @@ pyinstaller==6.16.0        # scripts/build-core.sh — packaged claw-core binary
 # Browser control via Chrome DevTools Protocol (core/browser.py) — attach to the
 # user's real browser over CDP. Pure-Python, bundles cleanly.
 websocket-client==1.9.0
+
+# Turn-taking VAD (core/vad.py) — WebRTC's speech model rejects music/noise/Claw's own
+# voice that raw energy mistakes for speech. Tiny C ext; energy gate is the fallback.
+webrtcvad-wheels==2.0.14

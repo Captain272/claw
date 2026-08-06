@@ -427,6 +427,12 @@ port: 8848
 mic_index: "0"
 hold_key: alt_r
 
+# Turn-taking VAD: a real speech model (WebRTC VAD) tells voiced speech from music/noise/
+# Claw's own voice, so barge-in and endpointing are robust. 0=most sensitive (more speech),
+# 3=most aggressive (rejects more noise). Falls back to a pure energy gate if webrtcvad
+# isn't installed.
+vad_aggressiveness: 2
+
 # Brain: "router" (regex lanes, default) or "agentic" (one tool-using loop that routes
 # itself — faster, self-directed; see core/agent_brain.py). Warm session + Haiku.
 brain_mode: router
