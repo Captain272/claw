@@ -227,7 +227,10 @@ export async function showHUD(): Promise<void> {
   const bounds = getHUDBounds()
   hudWindow.setBounds(bounds)
   hudWindow.setIgnoreMouseEvents(false)
-  hudWindow.setFocusable(true)
+  // NEVER make the HUD focusable: it's a status display, and setFocusable(true) here
+  // let it STEAL keyboard focus the instant it appeared — so typing in another app
+  // lost focus mid-word. A focusable:false window still receives mouse clicks in
+  // Electron, so any buttons keep working; it just can't grab the keyboard.
   hudWindow.showInactive() // Show without stealing focus from user's app
 
   // Force to front — showInactive() alone can sometimes leave the window behind
@@ -244,7 +247,6 @@ export function hideHUD(): void {
   hideTimeout = setTimeout(() => {
     if (!hudWindow) return
     hudWindow.hide()
-    hudWindow.setFocusable(false)
     hideTimeout = null
   }, 220) // Matches hud-exit animation duration (200ms + buffer)
 }

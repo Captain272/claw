@@ -67,7 +67,10 @@ def ensure_daemon():
     if not _bin():
         return False
     try:
-        subprocess.run(["open", "-g", "-a", _APP, "--args", "serve"],
+        # --no-overlay: don't paint cua-driver's own agent cursor on screen. Its input is
+        # already background (real cursor never moves); the overlay is just visual noise the
+        # user reads as "something popped up / the cursor is going." Keep the screen calm.
+        subprocess.run(["open", "-g", "-a", _APP, "--args", "serve", "--no-overlay"],
                        capture_output=True, timeout=10)
         for _ in range(12):
             if available():
