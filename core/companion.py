@@ -30,7 +30,7 @@ import wave
 
 import numpy as np
 
-from . import config, router, stt, tts, vad
+from . import audio, config, router, stt, tts, vad
 
 # Audio format (matches parakeet's expected input)
 RATE = 16000
@@ -224,6 +224,14 @@ def run(wake=False):
     threshold = None
     cfg = config.load()
     gate = vad.SpeechGate(RATE, aggressiveness=int(cfg.get("vad_aggressiveness", 2)))
+    # Warn if the mic and speakers are the same Bluetooth device — that route degrades ALL
+    # audio to telephone quality the moment we open the mic (not a Claw bug, a BT limit).
+    try:
+        conflict = audio.warn_once()
+        if conflict:
+            print(f"[companion] ⚠ audio: {conflict}", flush=True)
+    except Exception:
+        pass
 
     while True:
         proc = _open_mic()
