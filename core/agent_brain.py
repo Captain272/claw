@@ -323,12 +323,20 @@ def _server(sdk):
           _obj(task=1))
     async def recall_recipe(args):
         from . import recipes
-        hits = recipes.find(str(args.get("task", "")))
-        if not hits:
+        task = str(args.get("task", ""))
+        hits = recipes.find(task)
+        pits = recipes.find_pitfalls(task)
+        parts = []
+        if hits:
+            parts.append("\n\n".join(
+                f"RECIPE '{h['name']}' (when: {h['trigger']}):\n{h['steps']}" for h in hits))
+        if pits:                          # surface what went wrong before, so it isn't repeated
+            parts.append("\n\n".join(
+                f"⚠ PITFALL '{p['name']}' (when: {p['trigger']}):\n{p['steps']}" for p in pits))
+        if not parts:
             return {"content": [{"type": "text", "text":
                     "no saved recipe — work it out, then save_recipe so next time is instant"}]}
-        txt = "\n\n".join(f"RECIPE '{h['name']}' (when: {h['trigger']}):\n{h['steps']}" for h in hits)
-        return {"content": [{"type": "text", "text": txt}]}
+        return {"content": [{"type": "text", "text": "\n\n".join(parts)}]}
 
     @tool("save_recipe",
           "After you SUCCESSFULLY finish a non-trivial task (usually multi-step), save HOW "
@@ -345,6 +353,22 @@ def _server(sdk):
                          str(args.get("steps", "")))
         return {"content": [{"type": "text", "text":
                 (f"saved how to '{r['name']}'") if r else "need a name and steps"}]}
+
+    @tool("note_pitfall",
+          "When something you tried DIDN'T work, or you caught a mistake, record it so you "
+          "never repeat it. name: a short label for the situation; when_applies: when this "
+          "trap comes up; avoid: what went wrong and what to do instead. recall_recipe "
+          "surfaces these automatically next time.",
+          {"type": "object",
+           "properties": {"name": {"type": "string"}, "when_applies": {"type": "string"},
+                          "avoid": {"type": "string"}},
+           "required": ["name", "avoid"]})
+    async def note_pitfall(args):
+        from . import recipes
+        p = recipes.save_pitfall(str(args.get("name", "")), str(args.get("when_applies", "")),
+                                 str(args.get("avoid", "")))
+        return {"content": [{"type": "text", "text":
+                (f"noted — won't repeat '{p['name']}'") if p else "need a name and what to avoid"}]}
 
     @tool("delegate_task",
           "Hand a HEAVY multi-step job to a background worker that has full web + file "
@@ -395,7 +419,7 @@ def _server(sdk):
                media_control,
                open_app, connect_browser, read_page, web_click, web_type,
                remember, recall, add_task, list_tasks, recall_recipe, save_recipe,
-               delegate_task, build_capability])
+               note_pitfall, delegate_task, build_capability])
 
 
 # The builder runs as a background agent (full Claude Code tools: WebSearch/Write/Bash).
@@ -456,7 +480,7 @@ _MCP_TOOLS = ["see", "click", "click_index", "type_text", "press_key", "clear_fi
               "scroll",
               "media_control", "open_app", "connect_browser", "read_page", "web_click",
               "web_type", "remember", "recall", "add_task", "list_tasks", "recall_recipe",
-              "save_recipe", "delegate_task", "build_capability"]
+              "save_recipe", "note_pitfall", "delegate_task", "build_capability"]
 # WebSearch is a built-in Claude Code tool — the brain uses it to answer live questions
 # and, per Stage C, to check whether a capability ALREADY EXISTS before building its own.
 # Built-in Claude Code tools the brain gets alongside its own: WebSearch + WebFetch let
@@ -500,9 +524,18 @@ SYSTEM = (
     "list' or 'Done', not how you did it.\n"
     "- Answer plain questions directly in a few words; no tool needed for those.\n"
     "LEARN & REUSE: before working out a multi-step task, call recall_recipe — you may "
-    "have already learned it. After you SUCCESSFULLY finish a non-trivial task, call "
-    "save_recipe with a short name, when it applies, and the exact steps you took, so "
-    "you never reinvent it. Prefer following a saved recipe over re-figuring.\n"
+    "have already learned it (and it warns you of past PITFALLS). After you SUCCESSFULLY "
+    "finish a non-trivial task, call save_recipe with a short name, when it applies, and "
+    "the exact steps. Prefer following a saved recipe over re-figuring.\n"
+    "VERIFY, DON'T ASSUME: for a screen/web task, before you tell the user it's done, "
+    "CHECK it actually worked — `see` (or read_page) and confirm the expected result is "
+    "really there (the field holds the value, the message shows as sent, the page "
+    "changed). A tool returning 'clicked' is NOT proof the goal was met. If it did NOT "
+    "work, don't claim success — fix it, or say plainly what failed.\n"
+    "LEARN FROM MISTAKES: when an approach fails or you catch yourself doing it wrong, "
+    "call note_pitfall (what went wrong + what to do instead). That's how you get it "
+    "right next time instead of repeating the error. Successes AND failures both teach "
+    "you.\n"
     "RESEARCH — READ, DON'T CLICK: to understand a web page, tool, doc, or link, FETCH "
     "and READ it with WebFetch (and WebSearch to find things). THAT is how you 'go "
     "through' a site — read its content in full, fast — never by vision-clicking around "

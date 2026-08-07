@@ -34,3 +34,23 @@ def test_save_needs_name_and_steps(monkeypatch, tmp_path):
     _vault(monkeypatch, tmp_path)
     assert recipes.save("", "x", "steps") is None
     assert recipes.save("name", "x", "") is None
+
+
+def test_pitfalls_saved_and_found_separately(monkeypatch, tmp_path):
+    _vault(monkeypatch, tmp_path)
+    recipes.save("post to LinkedIn", "post on LinkedIn", "1. open_app linkedin")
+    recipes.save_pitfall("LinkedIn post box", "posting on LinkedIn",
+                         "the editor is contenteditable, not an input — use web_type, "
+                         "clicking Post too fast posts it empty; verify text first")
+    # recipes and pitfalls live in different stores
+    assert len(recipes.all_recipes()) == 1 and len(recipes.all_pitfalls()) == 1
+    pits = recipes.find_pitfalls("help me post on linkedin")
+    assert pits and "contenteditable" in pits[0]["steps"]
+    # a recipe query does not return pitfalls and vice-versa
+    assert all("contenteditable" not in r["steps"] for r in recipes.find("post on linkedin"))
+
+
+def test_pitfall_needs_name_and_avoid(monkeypatch, tmp_path):
+    _vault(monkeypatch, tmp_path)
+    assert recipes.save_pitfall("", "x", "avoid this") is None
+    assert recipes.save_pitfall("name", "x", "") is None

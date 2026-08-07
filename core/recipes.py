@@ -40,9 +40,8 @@ def _file():
     return p
 
 
-def all_recipes():
-    """Every saved recipe: {name, trigger, steps}."""
-    text = _file().read_text()
+def _parse(text):
+    """Every '## name / When: trigger / body' block in `text` → {name, trigger, steps}."""
     out = []
     for block in re.split(r"\n(?=## )", text):
         m = re.match(r"##\s+(.+)", block)
@@ -55,6 +54,11 @@ def all_recipes():
         if name:
             out.append({"name": name, "trigger": trigger, "steps": steps})
     return out
+
+
+def all_recipes():
+    """Every saved recipe: {name, trigger, steps}."""
+    return _parse(_file().read_text())
 
 
 def _write(recipes):
@@ -76,17 +80,61 @@ def save(name, when_to_use, steps):
     return {"name": name}
 
 
-def find(task, limit=2, threshold=0.34):
-    """The saved recipe(s) most relevant to `task`, best first (fuzzy + word overlap)."""
+def _rank(items, task, limit, threshold):
     task = (task or "").lower().strip()
     if not task:
         return []
     tset = set(task.split())
     scored = []
-    for r in all_recipes():
+    for r in items:
         hay = (r["name"] + " " + r["trigger"]).lower()
         ratio = difflib.SequenceMatcher(None, task, hay).ratio()
         overlap = len(tset & set(hay.split())) / max(1, len(tset))
         scored.append((max(ratio, overlap), r))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [r for s, r in scored[:limit] if s >= threshold]
+
+
+def find(task, limit=2, threshold=0.34):
+    """The saved recipe(s) most relevant to `task`, best first (fuzzy + word overlap)."""
+    return _rank(all_recipes(), task, limit, threshold)
+
+
+# ── Pitfalls: the other half of learning — what went WRONG and how to avoid it ──────
+# Recipes remember successes; pitfalls remember mistakes, so Claw stops repeating them.
+_PITFALL_HEADER = ("# Pitfalls\n\nMistakes Claw has made and how to avoid them — learned "
+                   "automatically, so it doesn't repeat what went wrong.\n")
+
+
+def _pfile():
+    c = config.load()
+    p = pathlib.Path(c["vault_path"]).expanduser() / c.get("notes_subdir", "claw") / "Pitfalls.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        p.write_text(_PITFALL_HEADER + "\n")
+    return p
+
+
+def all_pitfalls():
+    """Every recorded pitfall: {name, trigger(=when it applies), steps(=what to avoid/do)}."""
+    return _parse(_pfile().read_text())
+
+
+def save_pitfall(name, when_applies, avoid):
+    """Record a mistake + how to avoid it (keyed by name). Returns {name} or None."""
+    name = (name or "").strip()
+    avoid = (avoid or "").strip()
+    if not name or not avoid:
+        return None
+    kept = [p for p in all_pitfalls() if p["name"].lower() != name.lower()]
+    kept.append({"name": name, "trigger": (when_applies or name).strip(), "steps": avoid})
+    body = "\n\n".join(
+        f"## {p['name']}\nWhen: {p['trigger']}\n\n{p['steps']}".rstrip() for p in kept)
+    _pfile().write_text(_PITFALL_HEADER + "\n" + body + "\n" if body else _PITFALL_HEADER + "\n")
+    log.info("recipes: saved pitfall %r (%d total)", name, len(kept))
+    return {"name": name}
+
+
+def find_pitfalls(task, limit=2, threshold=0.34):
+    """The recorded pitfall(s) most relevant to `task`, best first."""
+    return _rank(all_pitfalls(), task, limit, threshold)
