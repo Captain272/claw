@@ -30,7 +30,7 @@ import wave
 
 import numpy as np
 
-from . import audio, config, router, stt, tts, vad
+from . import audio, config, router, session_log, stt, tts, vad
 
 # Audio format (matches parakeet's expected input)
 RATE = 16000
@@ -310,6 +310,12 @@ def run(wake=False):
         history.append({"role": "user", "content": text})
         history.append({"role": "assistant", "content": result.get("answer") or reply})
         history[:] = history[-12:]  # keep the last few turns
+        # Persist a one-line trail so Claw remembers what we did ACROSS launches (the warm
+        # session only spans one run). The brain injects the recent trail at startup.
+        try:
+            session_log.log_turn(text, reply)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

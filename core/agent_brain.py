@@ -611,6 +611,14 @@ def _identity_block():
                          "these EXACT values for forms/outreach):\n" + s[:1500])
     except Exception:
         pass
+    try:
+        from . import session_log
+        recent = (session_log.recent() or "").strip()
+        if recent:
+            parts.append("RECENTLY (what you two were doing across recent sessions — pick "
+                         "up where you left off, don't act like a stranger):\n" + recent)
+    except Exception:
+        pass
     return "\n\n".join(parts)
 
 
