@@ -37,8 +37,13 @@ hiddenimports = []
 #                to the robotic `say` voice — the exact regression we just fixed.
 #   spacy/thinc/en_core_web_sm  misaki's POS tagger. spacy resolves its pipelines
 #                through entry points, hence copy_metadata below.
+#   webrtcvad    the turn-taking speech model (core/vad.py). Imported LAZILY inside
+#                SpeechGate.__init__ (try/except), so static analysis never sees it —
+#                collect_all grabs the _webrtcvad C-extension .so. Without it the packaged
+#                core silently falls back to the cruder energy VAD.
 for pkg in ("mlx", "parakeet_mlx", "librosa", "soundfile", "huggingface_hub", "dacite",
-            "sounddevice", "kokoro_mlx", "misaki", "spacy", "thinc", "en_core_web_sm"):
+            "sounddevice", "kokoro_mlx", "misaki", "spacy", "thinc", "en_core_web_sm",
+            "webrtcvad"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
