@@ -37,13 +37,13 @@ hiddenimports = []
 #                to the robotic `say` voice — the exact regression we just fixed.
 #   spacy/thinc/en_core_web_sm  misaki's POS tagger. spacy resolves its pipelines
 #                through entry points, hence copy_metadata below.
-#   webrtcvad    the turn-taking speech model (core/vad.py). Imported LAZILY inside
-#                SpeechGate.__init__ (try/except), so static analysis never sees it —
-#                collect_all grabs the _webrtcvad C-extension .so. Without it the packaged
-#                core silently falls back to the cruder energy VAD.
+# NOTE: webrtcvad (core/vad.py's neural gate) is NOT collected here — the hooks-contrib
+# hook-webrtcvad.py is incompatible with the webrtcvad-wheels build and breaks the whole
+# freeze. vad.py already degrades cleanly to the energy gate when the module is absent, so
+# the packaged core uses energy VAD; the source/dev run uses the neural one. See _internal
+# hook fix as a future task before re-adding it.
 for pkg in ("mlx", "parakeet_mlx", "librosa", "soundfile", "huggingface_hub", "dacite",
-            "sounddevice", "kokoro_mlx", "misaki", "spacy", "thinc", "en_core_web_sm",
-            "webrtcvad"):
+            "sounddevice", "kokoro_mlx", "misaki", "spacy", "thinc", "en_core_web_sm"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
