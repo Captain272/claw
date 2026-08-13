@@ -172,9 +172,10 @@ function createNotchWindow(): BrowserWindow {
   notchWindow.setAlwaysOnTop(true, 'screen-saver')
   notchWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   notchWindow.setFullScreenable(false)
-  // Click-through everywhere by default. The hover loop drops this the moment the
-  // cursor lands on the island art (see the click-through note at the top).
-  notchWindow.setIgnoreMouseEvents(true)
+  // Click-through, permanently. The notch is a status display; it never captures clicks
+  // (forward:true still lets the island paint a hover). This is what stops reaching for a
+  // browser tab / the menu bar from clicking the notch and yanking Claw to the front.
+  notchWindow.setIgnoreMouseEvents(true, { forward: true })
   interactive = false
   try {
     notchWindow.setHiddenInMissionControl(true)
@@ -244,12 +245,20 @@ export function dismissNotchPrompt(id: string): void {
 // ─── Hover / click (see the click-through note at the top) ───
 
 function setInteractive(next: boolean): void {
-  if (!notchWindow || notchWindow.isDestroyed() || next === interactive) return
-  interactive = next
-  notchWindow.setIgnoreMouseEvents(!next)
+  // STATUS DISPLAY ONLY — the notch must NEVER capture clicks. Its canvas is 560px wide,
+  // pinned at the top-center, right over the menu bar and browser tabs; when it captured
+  // clicks there, reaching for a tab or menu clicked the notch → opened Claw's window and
+  // stole focus (the "Claw pops up while I use other apps" bug). Force permanent
+  // click-through: mouse MOVES are forwarded so the island can still paint a hover, but
+  // clicks pass straight through to the app underneath. Open Claw from the menu-bar icon
+  // or Cmd+D instead.
+  if (!notchWindow || notchWindow.isDestroyed()) return
+  notchWindow.setIgnoreMouseEvents(true, { forward: true })
+  const hovering = next            // purely cosmetic now; no clicks are ever captured
+  if (hovering === interactive) return
+  interactive = hovering
   try {
-    // Let the island paint its hover state (it can't see the cursor itself).
-    notchWindow.webContents.send('notch:hover', next)
+    notchWindow.webContents.send('notch:hover', hovering)
   } catch { /* window torn down mid-send */ }
 }
 
