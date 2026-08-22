@@ -94,6 +94,11 @@ export function createMainWindow(): BrowserWindow {
 
 export function showMainWindow(): void {
   if (mainWindow) {
+    // Deliberate open (tray / Cmd+D / menu). Under the accessory policy the app isn't the
+    // active app, so an explicit app.focus() is needed to bring this window forward and let
+    // the user type in it. Ambient surfaces (HUD/notch/buddy) never call this, so they
+    // still can't foreground Claw — only the user's own action does.
+    app.focus({ steal: true })
     mainWindow.show()
     mainWindow.focus()
   }

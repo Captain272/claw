@@ -912,6 +912,16 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.whenReady().then(() => {
+  // ACCESSORY (menu-bar) app on macOS: Claw can NEVER become the active application, so
+  // no window it shows — HUD, notch, buddy, or the main window — can steal keyboard focus
+  // from the app you're typing in. This is the structural guarantee against "Claw pops up
+  // and breaks my typing." The dock icon goes away; open Claw from the menu-bar icon or
+  // Cmd+D (showMainWindow explicitly foregrounds it for those deliberate opens). Opt out
+  // with settings.json `backgroundApp: false`.
+  if (process.platform === 'darwin' && loadSettings().backgroundApp !== false) {
+    try { app.setActivationPolicy('accessory') } catch { /* older Electron */ }
+  }
+
   initDB()
   restoreSettings()
   createMainWindow()
