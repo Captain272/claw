@@ -266,10 +266,12 @@ def run(wake=False):
 
         force_lane = None
         if wake:
-            gate = strip_wake(text)
-            if gate is None:
+            # NB: don't name this `gate` — that's the SpeechGate passed to _record_turn
+            # above; reassigning it here clobbered the VAD and crashed turn 2 of wake mode.
+            wk = strip_wake(text)
+            if wk is None:
                 continue  # not addressed to Claw → drop silently (privacy gate)
-            text, force_agent = gate
+            text, force_agent = wk
             force_lane = "agent" if force_agent else None
             if not text:
                 tts.speak("Yes?")

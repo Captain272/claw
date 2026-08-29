@@ -669,6 +669,11 @@ async def _get_client():
             return sdk.ClaudeAgentOptions(
                 model=str(config.get("agentic_model", "haiku")),
                 mcp_servers=servers,
+                # `tools` BOUNDS the toolset; `allowed_tools` only auto-approves. Without
+                # `tools`, permission_mode=bypassPermissions hands this LIVE, screen-driving
+                # brain Bash/Write/Edit on the user's real machine — no human in the loop.
+                # Fence it to exactly the curated set (mirrors core/brain.py's pattern).
+                tools=allowed,
                 allowed_tools=allowed,
                 system_prompt=system,
                 permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
