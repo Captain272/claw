@@ -1,0 +1,4 @@
+# Run output: reports, the config each run used, core logs — and, inside results.json,
+# Claw's actual ANSWERS, which quote the real vault (name, company, seeded fixtures).
+# Generated data that reads back personal notes does not belong in git history.
+results/

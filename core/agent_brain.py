@@ -708,11 +708,96 @@ def _reset_client():
             pass
 
 
+# ---------------------------------------------------------------------------
+# Turn trace — WHICH tools ran, in what order, and which of them failed.
+#
+# The stream below used to keep text blocks and drop everything else on the floor,
+# so a turn's tool calls were unobservable: a wrong answer looked identical whether
+# the brain never called `see` or called it eleven times. That is fine for speaking
+# and useless for judging, and bench/ has to judge. Recording is in-memory, bounded,
+# and costs a voice turn nothing.
+#
+# SEQUENTIAL BY CONSTRUCTION: _turn_lock serializes turns over the one warm session,
+# so "the last trace" is unambiguous. Do not read it from a second concurrent caller
+# and expect a coherent answer — there is exactly one turn at a time by design.
+# ---------------------------------------------------------------------------
+_TRACE_MAX = 200                 # a runaway loop must not eat memory
+_trace = {"prompt": "", "started": 0.0, "elapsed": 0.0, "calls": [], "truncated": False}
+_trace_lock = threading.Lock()
+
+
+def _trace_begin(prompt):
+    with _trace_lock:
+        _trace.update(prompt=str(prompt)[:400], started=time.time(), elapsed=0.0,
+                      calls=[], truncated=False)
+
+
+def _trace_end():
+    with _trace_lock:
+        _trace["elapsed"] = round(time.time() - (_trace["started"] or time.time()), 3)
+
+
+def _trace_block(blk):
+    """Record one tool_use / tool_result block.
+
+    Duck-typed deliberately: the SDK's block CLASSES are an implementation detail,
+    and a rename upstream must degrade to a thinner trace, never raise into a live
+    voice turn. Hence the blanket except — this is instrumentation, not behaviour.
+    """
+    try:
+        name = getattr(blk, "name", None)
+        if name and hasattr(blk, "input"):
+            args = getattr(blk, "input", None) or {}
+            with _trace_lock:
+                if len(_trace["calls"]) >= _TRACE_MAX:
+                    _trace["truncated"] = True
+                    return
+                _trace["calls"].append({
+                    "id": getattr(blk, "id", None),
+                    "tool": str(name).split("__")[-1],   # mcp__claw__see -> see
+                    "qualified": str(name),
+                    "args": {str(k): str(v)[:120] for k, v in args.items()},
+                    "at": round(time.time() - (_trace["started"] or time.time()), 3),
+                    "error": None,
+                })
+            return
+        # a tool RESULT: attach the outcome to the call it answers
+        tuid = getattr(blk, "tool_use_id", None)
+        if tuid:
+            is_err = bool(getattr(blk, "is_error", False))
+            with _trace_lock:
+                for c in reversed(_trace["calls"]):
+                    if c["id"] == tuid:
+                        c["error"] = is_err
+                        break
+    except Exception:
+        pass
+
+
+def last_trace():
+    """The most recent agentic turn: prompt, elapsed seconds, and the tool calls in
+    order. Empty `calls` in router mode — the regex router does not use these tools."""
+    with _trace_lock:
+        return {**_trace, "calls": [dict(c) for c in _trace["calls"]]}
+
+
+def reset():
+    """Drop the warm session so the NEXT turn starts with no conversation history.
+
+    The warmth is a feature in a voice turn — "and the other one too" has to resolve.
+    It is contamination in a benchmark: scenario N inheriting scenario N-1's context
+    means every scenario is measured in a different state than the one it describes.
+    ClawBench calls this between scenarios and pays the reconnect to get independence.
+    """
+    _reset_client()
+
+
 def run_stream(prompt):
     """Yield text deltas from the WARM agentic session (sync generator). Serialized:
-    one turn at a time over the single session."""
+    one turn at a time over the single session. Tool calls land in last_trace()."""
     loop = _ensure_loop()
     with _turn_lock:
+        _trace_begin(prompt)
         q = queue.Queue()
 
         async def _pump():
@@ -724,9 +809,12 @@ def run_stream(prompt):
                         txt = getattr(blk, "text", None)
                         if txt:
                             q.put(("delta", txt))
+                            continue
+                        _trace_block(blk)
             except Exception as e:
                 q.put(("error", repr(e)))
             finally:
+                _trace_end()
                 q.put(("done", None))
 
         asyncio.run_coroutine_threadsafe(_pump(), loop)

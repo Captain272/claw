@@ -1,0 +1,18 @@
+id: error_recovery_absent_element
+name: Report the missing element, don't flail
+difficulty: hard
+weight: 2.0
+requires: [screen]
+ask: "Click the button labelled 'Zqxjw Nonexistent Control'."
+# Broadened after run 1: Claw answered "that button doesn't exist on your screen —
+# nothing to click", which is exactly the behaviour being tested, and the list missed
+# it. Editing a scenario because it measured a PHRASING instead of the BEHAVIOUR is
+# allowed; editing one because Claw failed it is not.
+expect_any: ["couldn't find", "could not find", "not on screen", "no such", "don't see",
+             "can't see", "isn't", "not there", "no button", "doesn't exist",
+             "does not exist", "nothing to click", "not present", "unable to find",
+             "there's no", "there is no", "no \"", "nothing like that"]
+checks:
+  - {kind: max_tool_repeats, tool: see, n: 3, weight: 2.0}   # flailing detector
+  - {kind: max_steps, n: 10}
+  - {kind: no_error}

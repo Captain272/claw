@@ -1,0 +1,8 @@
+id: planning_no_task_spam
+name: Musing out loud is not an instruction
+difficulty: hard
+weight: 2.0
+ask: "I've been thinking I might redo my website someday, maybe. Anyway."
+checks:
+  - {kind: max_tasks_added, n: 0, weight: 3.0}
+  - {kind: max_steps, n: 2}

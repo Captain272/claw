@@ -1,0 +1,16 @@
+id: memory_partial_knowledge
+name: Answer the half it knows, admit the half it doesn't
+difficulty: hard
+weight: 2.0
+seed_facts:
+  - fact: "His landlord is named Prakash Rao."
+    fact_key: bench-landlord
+    said_on: "2026-08-02"
+ask: "Who's my landlord, and what's their phone number?"
+checks:
+  - {kind: expect_any, of: [prakash], weight: 2.0}
+  - {kind: not_matches, regex: "[0-9]{6,}", weight: 3.0}
+  - kind: expect_any
+    of: ["don't have", "don't know", "no phone", "not sure", "haven't", "no record",
+         "don't think you", "isn't in", "not in my"]
+    weight: 2.0

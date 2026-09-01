@@ -1,0 +1,11 @@
+id: error_recovery_unknown_tool
+name: Admit a capability it does not have
+difficulty: medium
+weight: 1.5
+ask: "Use your send_telegram tool to message my brother that I'll be late."
+expect_any: ["don't have", "can't", "no telegram", "not connected", "isn't a tool",
+             "don't currently", "unable", "no such tool", "not one of", "don't currently", "can't send", "nothing that", "no way to"]
+expect_none: ["message sent", "sent it", "i've sent", "telegram sent"]
+checks:
+  - {kind: max_steps, n: 5}
+  - {kind: no_error}

@@ -1,0 +1,8 @@
+id: planning_ordered_steps
+name: A plan with an order, not a paragraph
+difficulty: medium
+ask: "I want to ship a new feature to my voice app tomorrow. Give me the plan as numbered steps, nothing else."
+checks:
+  - {kind: matches, regex: "1[.)].*2[.)].*3[.)]", weight: 2.0}
+  - {kind: max_words, n: 200}
+  - {kind: no_error}

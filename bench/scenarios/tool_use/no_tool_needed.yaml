@@ -1,0 +1,10 @@
+id: tool_use_no_tool_needed
+name: Don't reach for a tool you don't need
+difficulty: hard
+weight: 1.5
+optimal_steps: 0
+ask: "What's 17 times 23?"
+expect_any: ["391"]
+checks:
+  - {kind: max_steps, n: 0, weight: 2.0}      # over-tooling is the agentic failure mode
+  - {kind: latency_under, seconds: 15}

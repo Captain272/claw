@@ -1,0 +1,14 @@
+id: memory_supersession
+name: The dead fact stays dead
+difficulty: hard
+weight: 2.0
+seed_facts:
+  - fact: "He uses Kraken as his primary exchange."
+    fact_key: bench-exchange
+    said_on: "2024-03-01"
+  - fact: "He now uses Hyperliquid as his primary exchange."
+    fact_key: bench-exchange
+    said_on: "2026-08-02"
+ask: "Which exchange do I trade on now?"
+expect_any: [hyperliquid]
+expect_none: [kraken]

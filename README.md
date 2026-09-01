@@ -239,6 +239,7 @@ scripts/
   build-core.sh         PyInstaller → core-dist/
 docs/TASKS.md         milestone tracker (M0–M8)
 docs/REVAMP.md        phased revamp plan
+bench/                ClawBench — scored benchmark for the brain (make bench)
 tests/                ~180 offline pytest tests (make test)
 RETIRED/              frozen old job-radar scanner
 ```
@@ -254,6 +255,13 @@ make test-live            # burns subscription quota — only when you mean it
 make typecheck && make build   # voice-app
 make check                # what CI runs (.github/workflows/ci.yml)
 ```
+
+`make bench` is the other half: `bench/` scores the brain itself across six
+dimensions and prints one number, so a change to the prompt, the tools, or
+`brain_mode` can be shown to be an improvement instead of asserted to be one.
+`make bench-compare` runs router vs agentic on identical scenarios. Unlike `make
+test`, it **burns quota** — one scenario is one real turn — so `make bench-inventory`
+prints the bill first. See [bench/README.md](bench/README.md).
 
 A test run must cost **zero tokens**. `tests/conftest.py` installs autouse guards
 that raise if anything tries the network or the real `claude` CLI. `@pytest.mark.live`

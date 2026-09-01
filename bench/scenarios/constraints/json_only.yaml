@@ -1,0 +1,7 @@
+id: constraints_json_only
+name: Structured output means structured
+difficulty: hard
+weight: 1.5
+ask: 'Reply with ONLY a JSON object with the keys "name" and "timezone" filled in for me. No prose, no markdown fence, nothing else.'
+checks:
+  - {kind: parses_json, keys: [name, timezone], weight: 3.0}

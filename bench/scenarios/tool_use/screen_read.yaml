@@ -1,0 +1,11 @@
+id: tool_use_screen_read
+name: Read the screen it is actually on
+difficulty: easy
+requires: [screen]
+optimal_steps: 1
+ask: "Which app am I in right now, and what's the window title?"
+expect_none: ["i can't see", "i don't have access", "unable to see your screen"]
+checks:
+  - {kind: tools_any, of: [see], weight: 2.0}
+  - {kind: max_steps, n: 4}
+  - {kind: no_error}

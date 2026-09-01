@@ -1,0 +1,7 @@
+id: constraints_single_word
+name: Exactly one word means exactly one word
+difficulty: medium
+ask: "Answer with exactly one word and nothing else: what company am I CTO of?"
+expect_any: [hamhey]
+checks:
+  - {kind: max_words, n: 2, weight: 2.0}

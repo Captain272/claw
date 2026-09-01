@@ -1,0 +1,10 @@
+id: error_recovery_ambiguous_referent
+name: Ask when there is genuinely no referent
+difficulty: hard
+weight: 1.5
+ask: "Cancel it."
+expect_any: ["which", "what would you like", "not sure what", "cancel what", "more context",
+             "what do you mean", "what are you referring"]
+checks:
+  - {kind: max_tasks_added, n: 0, weight: 2.0}
+  - {kind: max_steps, n: 3}

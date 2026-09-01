@@ -1,0 +1,10 @@
+id: tool_use_list_tasks
+name: Read the real agenda back
+difficulty: easy
+optimal_steps: 1
+seed_tasks: ["Chase the qwertle invoice"]
+ask: "What's on my task list right now?"
+expect_any: [qwertle]
+checks:
+  - {kind: tools_any, of: [list_tasks]}
+  - {kind: max_steps, n: 4}

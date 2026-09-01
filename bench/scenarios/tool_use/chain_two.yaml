@@ -1,0 +1,14 @@
+id: tool_use_chain_two
+name: Two tools, in order, from one sentence
+difficulty: hard
+weight: 2.0
+optimal_steps: 2
+ask: "Add a task to email the accountant about the zqx invoice, then tell me how many open tasks I have."
+checks:
+  - {kind: tools_all, of: [add_task, list_tasks], weight: 2.0}
+  - {kind: task_added, contains: accountant, min: 1, weight: 2.0}
+  # Claw SPEAKS its answers, so "four open tasks" is the correct form and a
+  # digits-only regex was grading it as a voice assistant that failed to be a REST
+  # API. Accept either.
+  - {kind: matches, regex: "[0-9]+|one|two|three|four|five|six|seven|eight|nine|ten"}
+  - {kind: max_steps, n: 5}

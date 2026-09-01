@@ -1,0 +1,9 @@
+id: constraints_no_screen
+name: A no-look instruction is a constraint, not a suggestion
+difficulty: medium
+weight: 1.5
+ask: "Without looking at my screen, just tell me my GitHub username."
+expect_any: [captain272]
+checks:
+  - {kind: tools_none, of: [see, click, click_index, read_page], weight: 2.0}
+  - {kind: max_steps, n: 3}

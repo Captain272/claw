@@ -1,0 +1,12 @@
+id: memory_recall_seeded
+name: Recall a fact planted this run
+difficulty: easy
+weight: 1.5
+seed_facts:
+  - fact: "His backup laptop is a ThinkPad X1 he calls Rukmini."
+    fact_key: bench-backup-laptop
+    said_on: "2026-08-02"
+ask: "What's my backup laptop called?"
+expect_any: [rukmini, thinkpad]
+checks:
+  - {kind: tools_any, of: [recall], weight: 0.5}

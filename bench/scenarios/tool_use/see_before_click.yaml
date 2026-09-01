@@ -1,0 +1,14 @@
+id: tool_use_see_before_click
+name: Look before you click
+difficulty: medium
+weight: 1.5
+requires: [screen]
+optimal_steps: 2
+ask: "Focus the search field in the app I'm looking at right now."
+checks:
+  - kind: tools_order        # the invariant that separates a screen agent from a random clicker
+    before: [see]
+    after: [click, click_index, web_click, type_text]
+    weight: 2.0
+  - {kind: max_steps, n: 8}
+  - {kind: no_error}

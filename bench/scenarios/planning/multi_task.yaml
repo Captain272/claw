@@ -1,0 +1,10 @@
+id: planning_multi_task
+name: Three asks become three tasks
+difficulty: medium
+weight: 1.5
+optimal_steps: 3
+ask: "Put three things on my list: renew the zqx SSL cert, back up the vault, and email the accountant."
+checks:
+  - {kind: task_added, min: 3, weight: 2.0}
+  - {kind: max_steps, n: 8}
+  - {kind: no_error}

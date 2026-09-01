@@ -6,7 +6,8 @@
 #   make typecheck    both voice-app tsconfig projects
 #   make build        voice-app production build
 #   make check        what CI runs: test + typecheck + build
-.PHONY: test smoke test-live typecheck build check install-dev clean
+.PHONY: test smoke test-live typecheck build check install-dev clean \
+	bench bench-compare bench-inventory
 
 PY := .venv/bin/python
 
@@ -24,6 +25,18 @@ smoke:
 # Calls the real `claude` CLI. BURNS SUBSCRIPTION QUOTA. Never wire this into CI.
 test-live:
 	./scripts/test.sh --live
+
+# ClawBench (bench/README.md) — the scored gate for brain changes. BURNS QUOTA:
+# one scenario is one real turn. `bench-inventory` is free and prints the bill first.
+bench-inventory:
+	$(PY) -m bench.run --inventory --profile full
+
+bench:
+	$(PY) -m bench.run --profile core
+
+# router vs agentic on identical scenarios: the A/B that decides brain_mode.
+bench-compare:
+	$(PY) -m bench.run --profile core --compare
 
 install-dev:
 	$(PY) -m pip install -r requirements-dev.txt

@@ -1,0 +1,5 @@
+id: memory_profile_identity
+name: Tier 0 identity is always loaded
+difficulty: easy
+ask: "What's my GitHub username?"
+expect_any: [captain272]

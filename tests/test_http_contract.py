@@ -24,7 +24,11 @@ CONTRACT = {"route", "answer", "speak", "note_path"}
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"ok": True, "service": "claw-core"}
+    body = r.json()
+    assert {"ok": True, "service": "claw-core"}.items() <= body.items()
+    # /health also names the BRAIN that is answering, so a bench run cannot mislabel
+    # router results as agentic (bench/runner.py reads this when given --url).
+    assert body["brain"] in ("router", "agentic", "unknown")
 
 
 # --------------------------------------------------------------------------

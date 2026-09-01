@@ -87,7 +87,15 @@ class SpeakBody(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "claw-core"}
+    """Liveness, plus WHICH BRAIN is answering. The brain is in here because a
+    benchmark run that mislabels router results as agentic is worse than no
+    benchmark — the number looks authoritative and measures the wrong thing."""
+    try:
+        brain = str(config.get("brain_mode", "router"))
+        model = str(config.get("agentic_model", "haiku")) if brain == "agentic" else None
+    except Exception:
+        brain, model = "unknown", None
+    return {"ok": True, "service": "claw-core", "brain": brain, "agentic_model": model}
 
 
 def _answer_and_speak(text, save=None, image_path=None, history=None):
@@ -674,6 +682,40 @@ def get_job(job_id: str):
     if j is None:
         return JSONResponse({"error": f"unknown job: {job_id}"}, status_code=404)
     return j
+
+
+@app.post("/brain/reset")
+def brain_reset():
+    """Forget the current agentic conversation; the next turn starts cold.
+
+    Exists for ClawBench: with one warm session, scenario N sees scenario N-1's
+    history, so "Cancel it." silently resolved against the PREVIOUS scenario and the
+    whole suite quietly measured a conversation instead of 25 independent turns.
+    No-op in router mode, which holds no session to drop.
+    """
+    try:
+        from . import agent_brain
+        agent_brain.reset()
+        return {"ok": True, "reset": True}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+@app.get("/brain/trace")
+def brain_trace():
+    """The tool calls the most recent AGENTIC turn made, in order — the signal bench/
+    grades process on (did it `see` before it clicked? how many steps? what errored?).
+
+    `calls` is empty in router mode, and that is the honest answer rather than an
+    error: the regex router genuinely makes no agentic tool calls. Read it straight
+    after the /ask it belongs to — turns are serialized, so there is no interleaving,
+    but there is also no history beyond the last one.
+    """
+    try:
+        from . import agent_brain
+        return {"ok": True, **agent_brain.last_trace()}
+    except Exception as e:      # never let instrumentation 500 a benchmark run
+        return {"ok": False, "error": f"{type(e).__name__}: {e}", "calls": []}
 
 
 @app.on_event("startup")

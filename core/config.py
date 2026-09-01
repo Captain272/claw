@@ -2,6 +2,8 @@
 Config loader for Claw Core.
 
 Search order (REVAMP A3 — single-app packaging):
+  0. $CLAW_CONFIG          — explicit override (a bench/eval run boots a core with
+                             its own config; it must not edit the user's)
   1. ~/.claw/config.yaml   — the user's install config (packaged builds)
   2. <repo>/config.yaml    — dev fallback (this checkout)
 
@@ -35,7 +37,18 @@ def config_path():
     The config file to load, per the search order above. When neither exists
     (packaged fresh install), writes the user copy from the bundled template
     and returns it.
+
+    $CLAW_CONFIG wins over everything. It is how bench/ boots a core with
+    `brain_mode: agentic` (or a different model) WITHOUT rewriting the config the
+    user's real Claw.app is serving from — an A/B run must never mutate the app
+    under test. Ignored if it points at a file that isn't there, so a stale export
+    in a shell degrades to normal behaviour instead of a crash.
     """
+    override = os.environ.get("CLAW_CONFIG")
+    if override:
+        p = pathlib.Path(os.path.expanduser(override))
+        if p.exists():
+            return p
     user = user_config_path()
     if user.exists():
         return user
