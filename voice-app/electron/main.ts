@@ -334,6 +334,10 @@ function setupKeyboard(): void {
           }
         })
         escapeOwner = 'dictation'
+        if (escapeWatchdog) clearTimeout(escapeWatchdog)
+        escapeWatchdog = setTimeout(
+          () => releaseEscape(`watchdog (${ESCAPE_MAX_HOLD_MS}ms with no session end)`),
+          ESCAPE_MAX_HOLD_MS)
       } catch (err) {
         console.warn('[main] Failed to register Escape shortcut:', err)
       }
@@ -350,14 +354,7 @@ function setupKeyboard(): void {
   // and unregister the Escape shortcut
   sessionManager.onSessionEnded = () => {
     keyboardManager.resetState()
-    if (escapeOwner === 'dictation') {
-      try {
-        globalShortcut.unregister('Escape')
-      } catch {
-        // Ignore — may not be registered
-      }
-      escapeOwner = 'none'
-    }
+    releaseEscape('session ended')
   }
 
   // When a session-start/chain/stop is rejected (during processing),
@@ -370,8 +367,25 @@ function setupKeyboard(): void {
   keyboardManager.start()
 }
 
-// Escape-key ownership (registered only during an active dictation session)
+// Escape-key ownership (registered only during an active dictation session).
+// Escape is a SYSTEM-WIDE grab: while Claw holds it, no other app sees the key. That
+// is tolerable for the seconds a session lasts and intolerable for any longer, so a
+// watchdog hands it back even if a session never reports that it ended.
 let escapeOwner: 'none' | 'dictation' = 'none'
+let escapeWatchdog: ReturnType<typeof setTimeout> | null = null
+const ESCAPE_MAX_HOLD_MS = 120_000
+
+function releaseEscape(reason: string): void {
+  if (escapeWatchdog) { clearTimeout(escapeWatchdog); escapeWatchdog = null }
+  if (escapeOwner !== 'dictation') return
+  try {
+    globalShortcut.unregister('Escape')
+  } catch {
+    // Ignore — may not be registered
+  }
+  escapeOwner = 'none'
+  console.log('[main] Escape released → %s', reason)
+}
 
 function setupSessionPersistence(): void {
   sessionManager.onSessionComplete = (session) => {
@@ -968,25 +982,39 @@ app.whenReady().then(() => {
     console.error('[main] setupKeyboard failed (app will still work, but hotkeys disabled):', err instanceof Error ? err.message : err)
   }
 
-  // Global Cmd+D — start/stop the hands-free COMPANION conversation.
+  // Global hotkey — start/stop the hands-free COMPANION conversation.
   // First press launches the continuous loop ("I'm listening"); next press (or saying
   // "that's all") ends it. Single-shot dictation still works on Fn/Caps/Right-Option.
+  //
+  // A globalShortcut is SYSTEM-WIDE: whatever is registered here stops reaching every
+  // other app on the Mac. The default used to be Cmd+D, which silently ate
+  // select-next-occurrence in VS Code, bookmark-page in Chrome and duplicate in Figma
+  // — and every stolen press pulled Claw's window in front of whatever was being
+  // typed in. Hence: a chord nobody else claims, `hotkey: "none"` to switch it off,
+  // and a window that is RAISED BUT NEVER FOCUSED. The companion is hands-free; it
+  // has no use for the keyboard, so it must not take the caret.
   try {
-    const accel = process.env.CLAW_HOTKEY || 'CommandOrControl+D'
-    const ok = globalShortcut.register(accel, () => {
-      // toggle the in-window companion (renderer has mic permission)
-      const win = getMainWindow()
-      if (win) {
-        if (!win.isVisible()) win.show()
-        win.focus()
-        win.webContents.send('companion:toggle')
-      }
-      console.log(`[main] ${accel} → companion toggle (in-window)`)
-    })
-    console.log(`[main] Global hotkey ${accel} registered:`, ok)
-    if (!ok) console.warn(`[main] ${accel} registration returned false (another app may own it)`)
+    const configured = process.env.CLAW_HOTKEY ?? (loadSettings().hotkey as string | undefined)
+    const accel = (configured ?? 'Control+Alt+D').trim()
+    if (!accel || accel.toLowerCase() === 'none') {
+      console.log('[main] Global companion hotkey disabled by config')
+    } else {
+      const ok = globalShortcut.register(accel, () => {
+        // toggle the in-window companion (renderer has mic permission)
+        const win = getMainWindow()
+        if (win) {
+          // showInactive(), never show()/focus(): Claw comes forward, the caret stays
+          // in the app the user is working in.
+          win.showInactive()
+          win.webContents.send('companion:toggle')
+        }
+        console.log(`[main] ${accel} → companion toggle (in-window)`)
+      })
+      console.log(`[main] Global hotkey ${accel} registered:`, ok)
+      if (!ok) console.warn(`[main] ${accel} registration returned false (another app may own it)`)
+    }
   } catch (err) {
-    console.warn('[main] Failed to register global Cmd+D:', err instanceof Error ? err.message : err)
+    console.warn('[main] Failed to register global companion hotkey:', err instanceof Error ? err.message : err)
   }
 
   // Pre-download the on-device whisper model in the background so the cloud→local

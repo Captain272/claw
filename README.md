@@ -219,8 +219,17 @@ Knobs: the `screen_*` keys in `config.yaml`.
 | **Secrets** | `.env` (gitignored) via `core/creds.py` — never committed, never logged |
 | **Keys** | Any one live key in `llm_chain` is enough; `prefer_claude_cli: true` runs keyless on the Claude subscription |
 | **Voice** | `tts.engine: kokoro` (default) or `macos_say`; STT under `stt.model` |
+| **App prefs** | `~/Library/Application Support/claw/settings.json` — Electron-side, e.g. `presenceMode`, `backgroundApp`, `hotkey` |
 
 Comments in `config.yaml` explain most design decisions — treat them as docs.
+
+**The global hotkey** defaults to `⌃⌥D` (Control+Option+D) and toggles the hands-free
+companion. It is registered with `globalShortcut`, which is **system-wide** — the chord
+stops reaching every other app on the Mac — so the default deliberately avoids the ones
+real apps use (it was `⌘D` once, which ate select-next-occurrence in VS Code and
+bookmark-page in Chrome). Change it with `hotkey` in `settings.json` (or `CLAW_HOTKEY`),
+and set it to `"none"` to rely on Fn / Caps Lock / Right-Option and the wake word instead.
+Claw's window is raised but never focused, so the hotkey cannot move your caret.
 
 ---
 

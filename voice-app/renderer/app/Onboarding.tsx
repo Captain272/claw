@@ -320,7 +320,7 @@ export default function Onboarding({ onComplete }: OnboardingProps) {
       </p>
       <div className="flex flex-col gap-3 mb-10 w-full max-w-[400px]">
         <InteractionCard
-          keyLabel="⌘D"
+          keyLabel="⌃⌥D"
           title="Hold-to-talk"
           description="Press the hotkey and just talk — I listen, answer out loud, and keep the conversation going. Press again when you're done."
         />

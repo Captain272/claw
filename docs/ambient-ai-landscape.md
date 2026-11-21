@@ -178,7 +178,7 @@ your Claude subscription — no API keys.
 **Architecture.**
 ```
 Electron app (mic perm) ─► getUserMedia + energy VAD ─► WAV ─┐
- Cmd+D / button                                              ▼
+ hotkey / button                                             ▼
                        FastAPI brain :8848  /listen ─► STT (parakeet) ─► router
    lanes: fast | research(Brave) | recall(vault) | capture | point/click(vision) | agent
                                   │                         │

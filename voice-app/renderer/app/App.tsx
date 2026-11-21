@@ -41,7 +41,7 @@ export default function App() {
     // Listen for downloaded updates and surface a "Restart" banner.
     window.electronAPI?.onUpdateDownloaded((version) => setPendingUpdate(version))
 
-    // Cmd+D (global hotkey) toggles the in-window companion.
+    // The global hotkey toggles the in-window companion.
     window.electronAPI?.onCompanionToggle?.(() => {
       setActiveTab('companion')
       setCompanionTrigger((n) => n + 1)

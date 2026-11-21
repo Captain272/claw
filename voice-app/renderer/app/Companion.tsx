@@ -676,7 +676,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
     setS('idle')
   }, [])
 
-  // Cmd+D (or external toggle) flips the session
+  // The global hotkey (or external toggle) flips the session
   const firstTrigger = useRef(true)
   useEffect(() => {
     if (firstTrigger.current) { firstTrigger.current = false; return }
@@ -714,7 +714,7 @@ export default function Companion({ triggerSignal }: { triggerSignal?: number })
       <div ref={scrollRef} className="flex-1 overflow-y-auto flex flex-col rounded-xl bg-surface-2 border border-border p-4 mb-3 min-h-[140px]">
         {turns.length === 0 && !running && (
           <div className="flex-1 flex items-center justify-center text-[13px] text-ink-35">
-            Press the button (or Cmd+D) and say something.
+            Press the button (or ⌃⌥D) and say something.
           </div>
         )}
         {/* mt-auto bottom-anchors the thread (iMessage-style) so a two-line

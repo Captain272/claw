@@ -82,7 +82,14 @@ export function createMainWindow(): BrowserWindow {
   }
 
   mainWindow.on('ready-to-show', () => {
-    mainWindow?.show()
+    // A launch the USER asked for opens the window in front. A launch they did NOT ask
+    // for — the LaunchAgent at login, a relaunch after an update — must not throw a
+    // 900×640 panel over whatever they are in the middle of. Same window either way;
+    // only the focus differs.
+    let openedAtLogin = false
+    try { openedAtLogin = app.getLoginItemSettings().wasOpenedAtLogin } catch { /* non-mac */ }
+    if (openedAtLogin) mainWindow?.showInactive()
+    else mainWindow?.show()
   })
 
   mainWindow.on('closed', () => {
