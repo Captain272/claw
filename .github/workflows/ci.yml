@@ -100,6 +100,24 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Ensure rollup's native binding for this runner
+        # rollup loads a per-platform native package (@rollup/rollup-linux-x64-gnu
+        # here) that it lists as an optional dependency. package-lock.json records
+        # all of them, but npm 11 on macOS prunes every other platform's entry when
+        # it rewrites the lockfile (npm/cli#4828), after which `npm ci` on Linux
+        # installs no binding and `electron-vite build` dies with MODULE_NOT_FOUND.
+        # With a complete lockfile this step is a no-op; if the lockfile has been
+        # pruned again it installs the binding matching the locked rollup version
+        # and says so, instead of turning the whole run red.
+        run: |
+          if node -e "require('rollup')" 2>/dev/null; then
+            echo "ok: rollup native binding present"
+          else
+            v=$(node -p "require('rollup/package.json').version")
+            echo "::warning::package-lock.json is missing @rollup/rollup-linux-x64-gnu@$v (pruned by a macOS npm install); installing it for this run."
+            npm install --no-save --ignore-scripts "@rollup/rollup-linux-x64-gnu@$v"
+          fi
+
       - name: Typecheck (main process)
         run: npx tsc --noEmit -p tsconfig.node.json
 

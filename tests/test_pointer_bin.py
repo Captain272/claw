@@ -22,10 +22,26 @@ import pytest
 from core import pointer
 
 
-def test_dev_checkout_finds_the_helper_next_to_the_repo():
+def test_dev_checkout_finds_the_helper_next_to_the_repo(tmp_path, monkeypatch):
+    # Rebuild the shape of a dev checkout rather than relying on the real one:
+    # voice-app/resources/bin/ is a gitignored BUILD ARTIFACT (compiled Swift,
+    # macOS only), so on a fresh clone — and on the Linux CI runner — it is not
+    # there. The thing under test is the path derivation, not whether this
+    # machine happens to have run `npm run compile:native`.
+    repo = tmp_path / "repo"
+    helper = repo / "voice-app" / "resources" / "bin" / "mouse-controller"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("#!/bin/sh\n")
+    helper.chmod(0o755)
+    (repo / "core").mkdir()
+
+    monkeypatch.delenv("CLAW_MOUSE_CONTROLLER", raising=False)
+    monkeypatch.setattr("sys.executable", str(tmp_path / "venv" / "bin" / "python"))
+    monkeypatch.setattr(pointer, "__file__", str(repo / "core" / "pointer.py"))
+
     found = pointer.mouse_bin()
     assert found is not None, "dev checkout should find voice-app/resources/bin/"
-    assert found.name == "mouse-controller"
+    assert found == helper.resolve()
     assert found.is_file()
 
 

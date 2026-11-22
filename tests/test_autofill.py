@@ -159,6 +159,10 @@ def test_a_submit_button_is_recognised_but_never_clicked(store, monkeypatch):
     assert [b["label"] for b in autofill.submit_buttons()] == ["Submit application"]
 
     clicked = []
+    # A controller IS available here (stubbed like every other fill() test): without
+    # one, fill() returns early with submit == [] and this test would only pass on a
+    # machine that happens to have the gitignored Swift helper built.
+    monkeypatch.setattr(autofill.pointer, "mouse_bin", lambda: "/bin/true")
     monkeypatch.setattr(autofill.pointer, "click_point",
                         lambda x, y: clicked.append((x, y)))
     res = autofill.fill(plan_for(["Certifications"], use_model=False))
