@@ -442,3 +442,8 @@ vad_aggressiveness: 2
 brain_mode: router
 agentic_model: sonnet
 agentic_max_turns: 8
+# dry_act: true makes every tool that changes something OUTSIDE the conversation
+# (click, type, key press, open app, web click/type, remember, recipes, background
+# agents) report success without doing anything. The calls are still traced.
+# ClawBench sets it for the core it boots; leave it false for real use.
+dry_act: false

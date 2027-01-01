@@ -35,6 +35,29 @@ class ClaudeQuotaError(RuntimeError):
         self.reset = reset
 
 
+class ClaudeAuthError(ClaudeQuotaError):
+    """
+    The Claude sign-in is dead (expired OAuth token, HTTP 401). The CLI reports it the
+    same way it reports a dry quota: as ordinary assistant TEXT ("Failed to
+    authenticate. API Error: 401 OAuth access token has expired…") with exit code 0.
+
+    A SUBCLASS of ClaudeQuotaError on purpose. Every lane already knows that a quota
+    notice is not an answer — it degrades down the provider chain and, when nothing is
+    left, speaks one honest sentence. A dead sign-in needs exactly that handling and
+    must not need fifteen new `except` clauses to get it; only the sentence differs
+    (router._quota_reply, jobs.py). Before this existed the error text was returned as
+    the agent's ANSWER, spoken aloud, and recorded by background agents as a success.
+    """
+
+
+# The CLI's sign-in failures. Read from the HEAD of the text only — see _quota_check.
+_AUTH_RE = re.compile(
+    r"failed to authenticate|oauth (?:access )?token has expired"
+    r"|re-authenticate to continue|api error: 401|invalid api key|please run /login",
+    re.IGNORECASE,
+)
+
+
 # Known phrasings of the CLI's out-of-quota notices (tolerant; they change).
 _QUOTA_RE = re.compile(
     r"hit your session limit|out of extra usage|usage limit|resets\s*\d|please upgrade",
@@ -50,6 +73,10 @@ def _quota_check(text):
     answer that merely *discusses* usage limits from tripping the regex.
     """
     text = (text or "").strip()
+    # A sign-in failure LEADS the text (and may trail a JSON error body, so it is
+    # longer than a quota one-liner): match the head, cap the whole.
+    if text and len(text) < 600 and _AUTH_RE.search(text[:160]):
+        raise ClaudeAuthError(text[:200])
     if text and len(text) < 300 and _QUOTA_RE.search(text):
         m = _QUOTA_RESET_RE.search(text)
         raise ClaudeQuotaError(text[:200], reset=m.group(1).strip() if m else None)

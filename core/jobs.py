@@ -167,10 +167,18 @@ def _run(job, on_done=None):
         # success", which is what the user actually saw before this branch existed.
         reset = getattr(e, "reset", None)
         job["status"] = "failed"
-        job["result"] = (f"Out of Claude quota — this agent will run again after the "
-                         f"reset at {reset}." if reset else
-                         "Out of Claude quota — try this agent again after the reset.")
-        job["quota"] = True
+        if isinstance(e, fast.ClaudeAuthError):
+            # a dead sign-in: same "not a crash" handling, different sentence. Before
+            # this branch the CLI's "Failed to authenticate." came back as the agent's
+            # RESULT and a scheduled agent recorded the run as ok.
+            job["result"] = ("Claude sign-in has expired — run `claude auth login` in a "
+                             "terminal, then run this agent again.")
+            job["auth"] = True
+        else:
+            job["result"] = (f"Out of Claude quota — this agent will run again after the "
+                             f"reset at {reset}." if reset else
+                             "Out of Claude quota — try this agent again after the reset.")
+            job["quota"] = True
     except brain.BrainUnavailable as e:
         # the lane is not wired up (no SDK / no CLI login) — that's a setup problem,
         # and the user needs the actionable sentence, not a traceback

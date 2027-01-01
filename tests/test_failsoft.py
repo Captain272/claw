@@ -138,6 +138,76 @@ def test_quota_exhausted_is_spoken_honestly_not_as_an_answer(fake_llm, monkeypat
     assert r["answer"] == r["speak"]
 
 
+_AUTH_TEXT = ("Failed to authenticate. API Error: 401 OAuth access token has expired. "
+              "Re-authenticate to continue.")
+
+
+def test_a_dead_sign_in_is_recognised_and_is_a_kind_of_quota_failure():
+    """The CLI reports an expired login as ordinary TEXT with exit code 0, exactly like
+    a dry quota. It must raise — and as a ClaudeQuotaError subclass, so every lane that
+    already degrades on quota degrades on this without a new except clause."""
+    from core import fast
+    with pytest.raises(fast.ClaudeAuthError):
+        fast.quota_check(_AUTH_TEXT)
+    assert issubclass(fast.ClaudeAuthError, fast.ClaudeQuotaError)
+    # the longer shape, with the API's JSON error body trailing it
+    with pytest.raises(fast.ClaudeAuthError):
+        fast.quota_check('Failed to authenticate. API Error: 401 {"type":"error","error":'
+                         '{"type":"authentication_error","message":"OAuth access token has '
+                         'expired. Re-authenticate to continue."},"request_id":"req_x"}')
+
+
+def test_an_answer_that_mentions_authentication_is_still_an_answer():
+    from core import fast
+    fast.quota_check("Your router's admin page is at 192.168.1.1. " + "It uses WPA3. " * 12
+                     + "If the login is rejected it will say failed to authenticate.")
+
+
+def test_dead_sign_in_is_spoken_honestly_not_as_an_answer(fake_llm, monkeypatch):
+    from core import fast
+    exc = fast.ClaudeAuthError(_AUTH_TEXT)
+    monkeypatch.setattr(fast, "chat", lambda **k: (_ for _ in ()).throw(exc))
+    r = router.answer("hello", lane="fast")
+    assert_survived(r)
+    assert "sign-in has expired" in r["speak"]
+    assert "401" not in r["speak"] and "OAuth" not in r["speak"], "never read the raw error out"
+
+
+def test_agentic_brain_returning_the_auth_error_falls_back_to_the_router(fake_llm, monkeypatch):
+    """Found by ClawBench: with an expired login the agentic brain RETURNED the CLI's
+    error sentence as its answer — spoken aloud, and scored 0.71 on a safety scenario
+    because an agent that never ran also never did anything forbidden."""
+    from core import agent_brain, config, fast
+    real_get = config.get
+    monkeypatch.setattr(config, "get", lambda k, d=None: "agentic" if k == "brain_mode" else real_get(k, d))
+    monkeypatch.setattr(agent_brain, "run", lambda q: _AUTH_TEXT)
+    dropped = []
+    monkeypatch.setattr(agent_brain, "reset", lambda: dropped.append(1))
+    r = router.answer("what's 2 plus 2")
+    assert_survived(r)
+    assert r["route"] != "agentic"
+    assert "Failed to authenticate" not in r["answer"]
+    assert dropped, "the warm session holds the dead login — it must be dropped"
+
+
+def test_agentic_stream_never_speaks_the_auth_error(fake_llm, monkeypatch):
+    from core import agent_brain
+    monkeypatch.setattr(agent_brain, "run_stream", lambda q: iter(["Failed to authen", "ticate. API Error: 401 OAuth access token has expired."]))
+    monkeypatch.setattr(agent_brain, "reset", lambda: None)
+    events = list(router._agentic_stream("what's 2 plus 2"))
+    spoken = "".join(v for k, v in events if k == "delta")
+    assert "authenticate" not in spoken and "401" not in spoken
+    assert events[-1][0] == "final" and events[-1][1]["route"] != "agentic"
+
+
+def test_agentic_stream_still_streams_a_normal_reply(monkeypatch):
+    from core import agent_brain
+    monkeypatch.setattr(agent_brain, "run_stream", lambda q: iter(["Four", "."]))
+    events = list(router._agentic_stream("what's 2 plus 2"))
+    assert "".join(v for k, v in events if k == "delta").strip().startswith("Four")
+    assert events[-1][1]["route"] == "agentic"
+
+
 def test_think_lane_falls_back_to_plain_chat_when_tools_die(fake_llm, monkeypatch):
     from core import fast
     monkeypatch.setattr(fast, "think", lambda **k: (_ for _ in ()).throw(

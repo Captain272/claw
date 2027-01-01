@@ -585,3 +585,37 @@ def test_click_target_strips_the_spoken_command_preamble():
     assert router._click_target("could you click on the Send button for me") == "Send button"
     # no click verb to anchor on -> unchanged
     assert router._click_target("where is the home button") == "where is the home button"
+
+
+# --------------------------------------------------------------------------
+# Task lane: "add THIS to my list: <task>" — the pointer is not the task.
+# Found 2027-01-01: Claude's quota ran dry mid-benchmark, the agentic brain fell back to
+# this lane (correctly), and the lane filed a task called "this" and said "Added: this".
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("said, filed", [
+    ("Add this to my task list: renew the zqx domain before it lapses.",
+     "renew the zqx domain before it lapses"),
+    ("add this to my list - call the accountant", "call the accountant"),
+    ("put the following on my to-do list: book the dentist", "book the dentist"),
+    ("add milk to my list", "milk"),                       # the old form still works
+    ("add a task: file the return", "file the return"),
+])
+def test_task_lane_files_the_task_not_the_pointer_to_it(monkeypatch, said, filed):
+    from core import tasks
+    added = []
+    monkeypatch.setattr(tasks, "add", lambda text, due=None, priority=None:
+                        added.append(text) or {"text": text, "id": "x"})
+    r = router._tasks(said)
+    assert_contract(r)
+    assert added == [filed]
+    assert r["speak"] == f"Added: {filed}"
+
+
+@pytest.mark.parametrize("said", ["Add this to my task list", "put it on my list"])
+def test_task_lane_asks_instead_of_filing_a_task_called_this(monkeypatch, said):
+    from core import tasks
+    added = []
+    monkeypatch.setattr(tasks, "add", lambda *a, **k: added.append(a) or {"text": "x", "id": "x"})
+    r = router._tasks(said)
+    assert_contract(r)
+    assert added == [] and r["speak"] == "What's the task?"

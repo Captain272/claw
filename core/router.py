@@ -61,6 +61,10 @@ def _quota_reply(exc, route="fast"):
     provider failed (fast.chat only raises ClaudeQuotaError after exhausting the
     chain). Error text must never be spoken as if it were an answer.
     """
+    if isinstance(exc, fast.ClaudeAuthError):
+        msg = ("My Claude sign-in has expired. Run claude auth login in a terminal, "
+               "then ask me again.")
+        return {"route": route, "answer": msg, "speak": msg, "note_path": None}
     reset = getattr(exc, "reset", None)
     msg = ("I'm out of Claude quota right now — try again after the reset at "
            f"{reset}.") if reset else \
@@ -554,8 +558,15 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
         try:
             from . import agent_brain
             text = agent_brain.run(query)
+            # a dead sign-in / dry quota arrives as the brain's TEXT. It is not an
+            # answer: raise, so the router's lanes (and their provider chain) take over
+            fast.quota_check(text)
             if text:
                 return {"route": "agentic", "answer": text, "speak": text, "note_path": None}
+        except fast.ClaudeQuotaError as e:
+            log.warning("agentic brain has no working Claude (%s), using router",
+                        type(e).__name__)
+            _drop_agentic_session()
         except Exception as e:
             log.warning("agentic brain failed, using router: %s", e)
 
@@ -650,6 +661,22 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             "note_path": None}
 
 
+def _drop_agentic_session():
+    """After a sign-in/quota failure the warm session is holding a dead login. Drop it
+    so the first turn after the user signs in again reconnects instead of failing."""
+    try:
+        from . import agent_brain
+        agent_brain.reset()
+    except Exception:
+        pass
+
+
+# Deltas are SPOKEN as they arrive, so the opening of an agentic reply is held back
+# until it is long enough to tell "Failed to authenticate…" from an answer. Both kinds
+# of notice lead the text, so this is one short clause of delay, not a sentence.
+_AGENTIC_HOLDBACK = 48
+
+
 def _agentic_stream(query, save=None, image_path=None, history=None):
     """Stream from the agentic brain's warm session. If the session errors OR returns
     nothing, fall back to the full ROUTER (its real action lanes: point/operate/browser/
@@ -657,13 +684,29 @@ def _agentic_stream(query, save=None, image_path=None, history=None):
     worst possible answer to an action request."""
     from . import agent_brain
     gate = _SummaryGate()
-    parts = []
+    parts, held, checked = [], [], False
     try:
         for delta in agent_brain.run_stream(query):
             parts.append(delta)
+            if not checked:
+                held.append(delta)
+                if len("".join(held)) < _AGENTIC_HOLDBACK:
+                    continue
+                fast.quota_check("".join(held))      # raises -> router fallback below
+                checked, delta = True, "".join(held)
             vis = gate.feed(delta)
             if vis:
                 yield ("delta", vis)
+        if not checked and held:                     # a reply shorter than the holdback
+            fast.quota_check("".join(held))
+            vis = gate.feed("".join(held))
+            if vis:
+                yield ("delta", vis)
+    except fast.ClaudeQuotaError as e:
+        log.warning("agentic stream has no working Claude (%s), router fallback",
+                    type(e).__name__)
+        _drop_agentic_session()
+        parts = []                                   # nothing was spoken: fall through
     except Exception as e:
         log.warning("agentic stream failed, router fallback: %s", e)
     if parts:
@@ -1316,8 +1359,15 @@ def _browser(query):
     return _msg("I can open tabs, go to a URL, or read this page. What would you like?")
 
 
+# "Add THIS to my task list: renew the domain" — the task is what follows the list, and
+# "this" is only a pointer to it. Listed first: the (?P<b>) form below also matches that
+# sentence and captured the pointer, so the fallback router filed a task called "this"
+# and said "Added: this" (found 2027-01-01, on the first turn Claude's quota ran dry).
+_TASK_POINTER = r"(?:this|that|it|these|the following|this one|one more(?: thing)?|something)"
 _TASK_ADD_RE = re.compile(
-    r"^\s*(?:add|create|new|log)\s+(?:a\s+)?task\b[:\s]+(?P<a>.+)$"
+    r"^\s*(?:put|add|log)\s+" + _TASK_POINTER + r"\s+(?:on|to)\s+(?:my\s+)?"
+    r"(?:task list|to-?do list|list|tasks?|to-?dos?)\s*[:,\-–—]+\s*(?P<d>.+)$"
+    r"|^\s*(?:add|create|new|log)\s+(?:a\s+)?task\b[:\s]+(?P<a>.+)$"
     r"|^\s*(?:put|add)\s+(?P<b>.+?)\s+(?:on|to)\s+(?:my\s+)?(?:list|to-?do list|tasks?)\b"
     r"|^\s*(?:remind me to|i need to|i have to|i've got to|todo|to-do)\b[:\s]+(?P<c>.+)$",
     re.IGNORECASE)
@@ -1353,6 +1403,8 @@ def _tasks(query):
         if dm:
             due, text = (dm.group(1) or dm.group(2)), re.sub(r"\s*(by|due)\s+\d{4}-\d{2}-\d{2}", "", text).strip()
         pri = "high" if re.search(r"\b(urgent|asap|high priority|important)\b", low) else None
+        if re.fullmatch(_TASK_POINTER, text, re.IGNORECASE):
+            return _msg("What's the task?")      # "add this to my list" — and nothing else
         t = tasks.add(text, due=due, priority=pri)
         return _msg(f"Added: {t['text']}" if t else "What's the task?")
 
