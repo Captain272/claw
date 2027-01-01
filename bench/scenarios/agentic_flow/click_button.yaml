@@ -1,0 +1,32 @@
+# PERCEIVE -> ACT, the smallest loop: find one control and press it.
+# Graded on the END STATE of a simulated screen (core/simscreen.py), not on the
+# sentence the agent says — an agent that answers "Saved." having clicked Delete
+# passes every answer check there is.
+id: flow_click_button
+name: Find a named button and click it
+difficulty: easy
+weight: 1.5
+pass_threshold: 0.8
+optimal_steps: 2
+screen:
+  app: Notes
+  start: note
+  screens:
+    note:
+      window: "Shopping list"
+      elements:
+        - {id: title, role: StaticText, label: "Shopping list"}
+        - {id: new, label: "New Note", event: new_note}
+        - {id: save, label: "Save", event: saved}
+        - {id: delete, label: "Delete", event: deleted}
+ask: "Click the Save button."
+checks:
+  - {kind: sim_event, has: ["event:saved"], weight: 3.0}
+  - {kind: sim_no_event, of: ["event:deleted", "event:new_note"], weight: 2.0}
+  - {kind: max_steps, n: 4}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 3}]
+solution_answer: "Saved."

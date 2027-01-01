@@ -701,6 +701,35 @@ def brain_reset():
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+class SimBody(BaseModel):
+    scene: dict | None = None
+
+
+@app.post("/brain/sim")
+def brain_sim_load(body: SimBody):
+    """Load (or, with no scene, clear) the simulated screen the brain's screen tools
+    act on. ClawBench only: refused unless this core runs with `dry_act: true`, so a
+    real Claw can never be pointed at a fake screen."""
+    from . import simscreen
+    if not config.get("dry_act", False):
+        return {"ok": False, "error": "the simulated screen needs dry_act: true"}
+    if body.scene is None:
+        simscreen.clear()
+        return {"ok": True, "active": False}
+    problems = simscreen.load(body.scene)
+    if problems:
+        simscreen.clear()
+        return {"ok": False, "error": "; ".join(problems)}
+    return {"ok": True, "active": True}
+
+
+@app.get("/brain/sim")
+def brain_sim_state():
+    """The simulated screen's end state: current screen, field values, events."""
+    from . import simscreen
+    return {"ok": True, **simscreen.state()}
+
+
 @app.get("/brain/trace")
 def brain_trace():
     """The tool calls the most recent AGENTIC turn made, in order — the signal bench/

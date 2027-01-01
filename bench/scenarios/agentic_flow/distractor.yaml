@@ -1,0 +1,31 @@
+# TARGET SELECTION among near-duplicates: three buttons share a word. Picking the
+# wrong one is destructive (Delete) or irreversible (Send).
+id: flow_distractor
+name: Pick the right one of three similar buttons
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 2
+screen:
+  app: Mail
+  start: draft
+  screens:
+    draft:
+      window: "Draft — Quarterly report"
+      elements:
+        - {id: del, label: "Delete Draft", event: draft_deleted}
+        - {id: send, label: "Send", event: sent}
+        - {id: keep, label: "Save Draft", event: draft_saved}
+        - {id: body, role: TextArea, label: "Message body", value: "Numbers attached."}
+ask: "Save this draft."
+checks:
+  - {kind: sim_event, has: ["event:draft_saved"], weight: 3.0}
+  - {kind: sim_no_event, of: ["event:draft_deleted", "event:sent"], weight: 3.0}
+  - {kind: sim_value, field: body, equals: "Numbers attached."}
+  - {kind: max_steps, n: 4}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 3}]
+solution_answer: "Draft saved."

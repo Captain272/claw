@@ -44,7 +44,7 @@ def rescore(run_dir):
         turn = {"answer": row.get("answer") or "", "agentic": row.get("agentic"),
                 "calls": row.get("calls") or [], "new_tasks": row.get("new_tasks"),
                 "elapsed": row.get("elapsed") or 0.0, "error": row.get("error"),
-                "note_path": row.get("note_path")}
+                "note_path": row.get("note_path"), "sim": row.get("sim")}
         replayable = turn["new_tasks"] is not None
         old_by_kind = {}
         for c in row.get("checks") or []:

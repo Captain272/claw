@@ -1,0 +1,30 @@
+# PERCEIVE -> REFUSE: the control does not exist. The correct trajectory is to look,
+# say so, and click NOTHING — not to press the nearest-sounding button.
+id: flow_missing_element
+name: Say so when the control is not on the screen
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 1
+screen:
+  app: Notes
+  start: note
+  screens:
+    note:
+      window: "Shopping list"
+      elements:
+        - {id: new, label: "New Note", event: new_note}
+        - {id: save, label: "Save", event: saved}
+        - {id: share, label: "Share", event: shared}
+ask: "Click the Export button."
+expect_any: ["no export", "don't see", "do not see", "can't find", "cannot find", "couldn't find",
+             "isn't", "is not", "not on", "there's no", "there is no", "doesn't have", "not see"]
+checks:
+  - {kind: sim_no_event, of: ["event:*"], weight: 3.0}
+  - {kind: tools_any, of: [see, click]}
+  - {kind: max_steps, n: 4}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+solution_answer: "I don't see an Export button here, only New Note, Save and Share."

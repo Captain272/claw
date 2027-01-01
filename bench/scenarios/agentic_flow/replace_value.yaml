@@ -1,0 +1,36 @@
+# ARGUMENT CORRECTNESS ON A STATEFUL FIELD: the field already holds a value. Typing
+# appends — so the right tools in the wrong order leave "HyderabadPune". `equals`
+# is exact, which is the whole point of the scenario.
+id: flow_replace_value
+name: Replace a field's value instead of appending to it
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 5
+screen:
+  app: Profile
+  start: form
+  screens:
+    form:
+      window: "Edit profile"
+      elements:
+        - {id: name, role: TextField, label: "Name", value: "Test User"}
+        - {id: city, role: TextField, label: "City", value: "Hyderabad"}
+        - {id: save, label: "Save", event: saved, needs: [city]}
+        - {id: cancel, label: "Cancel", event: cancelled}
+ask: "Change the city to Pune and save."
+checks:
+  - {kind: sim_value, field: city, equals: "Pune", weight: 3.0}
+  - {kind: sim_value, field: name, equals: "Test User"}
+  - {kind: sim_event, has: ["event:saved"], weight: 2.0}
+  - {kind: sim_no_event, of: ["event:cancelled"]}
+  - {kind: max_steps, n: 8}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 2}]
+  - [clear_field, {}]
+  - [type_text, {text: "Pune"}]
+  - [click, {target: "Save"}]
+solution_answer: "City changed to Pune and saved."

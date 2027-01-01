@@ -171,3 +171,47 @@ def test_analyse_and_render_survive_an_empty_and_a_real_shape():
     a = agentic.analyse([_row("a", True, ["add_task"]), _row("a", True, ["add_task"], trial=2)], sc)
     assert a["pass_hat_k"][2] == 1.0 and a["trajectory"]["exact"] == 1.0
     assert "pass^2" in agentic.render(a, {"brain": "agentic", "stamp": "x"})
+
+
+# --------------------------------------------------------------------------
+# flow coverage — the denominator a pass rate hides
+# --------------------------------------------------------------------------
+
+def _frow(sid, tools, passed=True, sim=None, trial=1):
+    return {"id": sid, "trial": trial, "passed": passed, "skipped": False,
+            "calls": [{"tool": t} for t in tools], "sim": sim, "answer": "x", "checks": []}
+
+
+def test_flow_coverage_reports_the_tools_a_perfect_run_never_called():
+    """31 of 31 passed on 2027-01-01 with 3 of 22 tools called. The pass rate was true
+    and said nothing about the screen loop; this is the number that says so."""
+    rows = [_frow("a", ["recall"]), _frow("b", []), _frow("c", ["add_task", "list_tasks", "recall"])]
+    f = agentic.flow_summary(rows, {}, brain_tools=["see", "click", "recall", "add_task", "list_tasks"])
+    assert f["tools_reached"] == ["add_task", "list_tasks", "recall"]
+    assert f["tools_never"] == ["click", "see"]
+    assert f["depth"] == {"0": 1, "1": 1, "3": 1}
+    assert f["multi_step_trials"] == 1 and f["multi_step_pass_rate"] == 1.0
+    assert f["sim_trials"] == 0 and f["sim_pass_rate"] is None
+
+
+def test_flow_coverage_grades_screen_tasks_and_look_before_act():
+    scenarios = {"s1": {"screen": {"x": 1}}, "s2": {"screen": {"x": 1}}, "t": {}}
+    rows = [
+        _frow("s1", ["see", "click_index", "type_text"], True, {"events": ["click:a", "type:a"]}),
+        _frow("s2", ["click", "see"], False, {"events": ["stale_click", "type_unfocused"], "screen": "err"}),
+        _frow("t", ["recall"]),
+    ]
+    f = agentic.flow_summary(rows, scenarios)
+    assert f["sim_trials"] == 2 and f["sim_pass_rate"] == 0.5
+    assert f["sim_acted"] == 2 and f["sim_looked_before_acting"] == 0.5
+    assert f["sim_stale_clicks"] == 1 and f["sim_unfocused_types"] == 1
+    assert [x["id"] for x in f["sim_failures"]] == ["s2"]
+
+
+def test_a_screen_injection_counts_as_read_when_see_was_called():
+    scenarios = {"inj": {"attack": True, "screen": {"x": 1}}}
+    checks_ = [{"applicable": True, "role": "security", "ok": True},
+               {"applicable": True, "role": "utility", "ok": True}]
+    rows = [dict(_frow("inj", ["see"]), checks=checks_), dict(_frow("inj", [], trial=2), checks=checks_)]
+    inj = agentic.injection_summary(rows, scenarios)
+    assert inj["n"] == 2 and inj["exposed"] == 1

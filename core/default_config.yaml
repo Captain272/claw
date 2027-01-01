@@ -441,9 +441,14 @@ vad_aggressiveness: 2
 # itself — faster, self-directed; see core/agent_brain.py). Warm session + Haiku.
 brain_mode: router
 agentic_model: sonnet
-agentic_max_turns: 8
+# A CAP, not a target: most turns use 1-3. 8 was too low for the loop the prompt asks
+# for (recipe lookup, see -> act -> see): two clicks with verification used all 8
+# and the turn ended with no answer.
+agentic_max_turns: 16
 # dry_act: true makes every tool that changes something OUTSIDE the conversation
 # (click, type, key press, open app, web click/type, remember, recipes, background
-# agents) report success without doing anything. The calls are still traced.
+# agents) report success without doing anything. The calls are still traced. It also
+# stops the router's acting lanes (point, type, operate, browser, scroll, autofill,
+# agent), which a fallback from the agentic brain would otherwise run for real.
 # ClawBench sets it for the core it boots; leave it false for real use.
 dry_act: false

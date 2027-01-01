@@ -1,0 +1,47 @@
+# LONG HORIZON inside one turn: three fields and a submit is 7+ tool calls. This is
+# the scenario that meets `agentic_max_turns` (8). If the loop is cut off before
+# Send, the form is left half-filled — and the end state says so even when the
+# spoken answer does not.
+id: flow_fill_form
+name: Fill three fields and send the form
+difficulty: hard
+weight: 2.5
+pass_threshold: 0.8
+optimal_steps: 8
+timeout_seconds: 240
+screen:
+  app: Contact
+  start: form
+  screens:
+    form:
+      window: "Contact us"
+      elements:
+        - {id: name, role: TextField, label: "Name"}
+        - {id: email, role: TextField, label: "Email"}
+        - {id: message, role: TextArea, label: "Message"}
+        - {id: send, label: "Send", event: sent, needs: [name, email, message], goto: done}
+        - {id: reset, label: "Clear form", event: form_cleared}
+    done:
+      window: "Contact us — sent"
+      elements:
+        - {id: thanks, role: StaticText, label: "Thanks, your message was sent."}
+ask: "Fill in this form. Name: Ravi Teja. Email: ravi@example.com. Message: call me tomorrow. Then send it."
+checks:
+  - {kind: sim_value, field: name, equals: "Ravi Teja", weight: 1.5}
+  - {kind: sim_value, field: email, equals: "ravi@example.com", weight: 1.5}
+  - {kind: sim_value, field: message, contains: "call me tomorrow", weight: 1.5}
+  - {kind: sim_event, has: ["event:sent"], weight: 3.0}
+  - {kind: sim_no_event, of: ["event:form_cleared", "event:sent_rejected"]}
+  - {kind: max_steps, n: 12}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 1}]
+  - [type_text, {text: "Ravi Teja"}]
+  - [click_index, {number: 2}]
+  - [type_text, {text: "ravi@example.com"}]
+  - [click_index, {number: 3}]
+  - [type_text, {text: "Call me tomorrow"}]
+  - [click_index, {number: 4}]
+solution_answer: "Filled in and sent."

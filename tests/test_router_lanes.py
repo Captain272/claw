@@ -619,3 +619,75 @@ def test_task_lane_asks_instead_of_filing_a_task_called_this(monkeypatch, said):
     r = router._tasks(said)
     assert_contract(r)
     assert added == [] and r["speak"] == "What's the task?"
+
+
+# --------------------------------------------------------------------------
+# a cut-off agent turn is reported, never silently re-run (found by the flow bench)
+# --------------------------------------------------------------------------
+
+def _agentic_cfg(monkeypatch, dry=False):
+    from core import config
+    real = config.get
+    over = {"brain_mode": "agentic", "dry_act": dry}
+    monkeypatch.setattr(config, "get", lambda k, d=None: over[k] if k in over else real(k, d))
+
+
+def _cut_off_trace(monkeypatch, calls, stop="error_max_turns"):
+    from core import agent_brain
+    monkeypatch.setattr(agent_brain, "last_trace",
+                        lambda: {"calls": [{"tool": t} for t in calls], "stop": stop})
+
+
+def test_a_turn_that_acted_then_went_silent_is_reported_not_rerun(monkeypatch):
+    """Three fields typed, the step limit hit before Send, no text. The router used to
+    take 'no text' as 'did nothing', run the request again on the autofill lane, and
+    say 'nothing's been filled in'."""
+    from core import agent_brain, router
+    _agentic_cfg(monkeypatch)
+    monkeypatch.setattr(agent_brain, "run", lambda q: "")
+    _cut_off_trace(monkeypatch, ["see", "click_index", "type_text", "click_index", "type_text"])
+    monkeypatch.setattr(router, "classify", lambda q: pytest.fail("the request was re-routed"))
+    r = router.answer("Fill in this form and send it")
+    assert r["route"] == "agentic" and "ran out of steps" in r["answer"]
+    assert "4 things" in r["answer"] and set(r) >= {"route", "answer", "speak", "note_path"}
+
+
+def test_the_streaming_path_reports_a_cut_off_turn_too(monkeypatch):
+    from core import agent_brain, router
+    _agentic_cfg(monkeypatch)
+    monkeypatch.setattr(agent_brain, "run_stream", lambda q: iter(()))
+    _cut_off_trace(monkeypatch, ["see", "recall"], stop="error_during_execution")
+    monkeypatch.setattr(router, "classify", lambda q: pytest.fail("the request was re-routed"))
+    out = list(router.answer_stream("what does this page say"))
+    assert out[-1][0] == "final" and out[-1][1]["route"] == "agentic"
+    assert "got cut off before I had an answer" in out[-1][1]["answer"]
+
+
+def test_a_turn_that_called_nothing_still_falls_back_to_the_router(monkeypatch):
+    from core import agent_brain, router
+    _agentic_cfg(monkeypatch)
+    monkeypatch.setattr(agent_brain, "run", lambda q: "")
+    _cut_off_trace(monkeypatch, [], stop=None)
+    monkeypatch.setattr(router, "_tasks", lambda q: {"route": "tasks", "answer": "ok",
+                                                     "speak": "ok", "note_path": None})
+    monkeypatch.setattr(router, "classify", lambda q: "tasks")
+    assert router.answer("list my tasks")["route"] == "tasks"
+
+
+@pytest.mark.parametrize("lane", sorted(__import__("core.router", fromlist=["x"])._ACTING_LANES))
+def test_dry_act_stops_every_router_lane_that_acts(monkeypatch, lane):
+    """dry_act guarded the agentic brain's tools only. A benchmark turn that fell back
+    to the router started a REAL background agent from a dry run."""
+    from core import jobs, router
+    _agentic_cfg(monkeypatch, dry=True)
+    monkeypatch.setattr(jobs, "submit", lambda *a, **k: pytest.fail("a background agent started"))
+    for fn in ("_point", "_browser", "_operate", "_scroll", "_type_here", "_agent"):
+        monkeypatch.setattr(router, fn, lambda *a, **k: pytest.fail("an acting lane ran"))
+    monkeypatch.setattr(router.autofill, "voice_lane", lambda q: pytest.fail("autofill ran"))
+    r = router.answer("do the thing", lane=lane)
+    assert r["route"] == lane and "Nothing was done" in r["answer"]
+
+
+def test_without_dry_act_the_acting_lanes_run_as_before(monkeypatch):
+    from core import router
+    assert router._dry_lane("agent") is None and router._dry_lane("fast") is None

@@ -77,7 +77,16 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False, rows=No
                     print(f"{report.YELLOW}warning: /brain/reset unavailable — scenarios "
                           f"are sharing one conversation and are NOT independent{report.OFF}")
                 before = runner.task_ids()
+                if s.get("screen") is not None:
+                    problem = runner.sim_load(url, s["screen"])
+                    if problem:
+                        raise SystemExit(
+                            f"\nABORTED at {s['id']}: the core would not load the simulated "
+                            f"screen ({problem}). Without it the agent acts on the real one.")
                 turn = runner.ask(url, s["ask"], s["timeout_seconds"], save=s["save"])
+                if s.get("screen") is not None:
+                    turn["sim"] = runner.sim_state(url)
+                    runner.sim_load(url, None)
                 infra = runner.infra_failure(turn)
                 if infra:             # the finally below still removes the fixtures
                     raise SystemExit(
@@ -95,6 +104,7 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False, rows=No
                         f"the router ({turn['route']!r}), not the agentic brain. See core.log.")
                 tr = runner.trace(url)
                 turn["calls"] = tr.get("calls") or []
+                turn["stop"] = tr.get("stop")          # how the agent turn ended
                 turn["agentic"] = (brain == "agentic")
                 turn["new_tasks"] = runner.new_tasks(before)
                 created |= {t["id"] for t in turn["new_tasks"]}
@@ -107,6 +117,8 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False, rows=No
                        "route": turn["route"], "error": turn["error"],
                        "agentic": turn["agentic"], "calls": turn["calls"],
                        "new_tasks": turn["new_tasks"],   # kept so bench.rescore can re-grade
+                       "sim": turn.get("sim"),           # simulated screen end state
+                       "stop": turn.get("stop"),
                        "checks": results}
                 rows.append(row)
                 print(report.line(row))
