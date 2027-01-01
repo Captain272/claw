@@ -170,6 +170,26 @@ def infra_failure(turn):
     return m.group(0) if m else None
 
 
+def sim_load(url, scene):
+    """Install a scenario's simulated screen (None clears it). Returns an error string,
+    or None when it worked. A core that cannot host the scene must not be graded on it:
+    the agent would be acting on the REAL screen while the checks read a fake one."""
+    try:
+        r = requests.post(f"{url}/brain/sim", json={"scene": scene}, timeout=15)
+        d = r.json() if r.ok else {"ok": False, "error": f"HTTP {r.status_code}"}
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+    return None if d.get("ok") else str(d.get("error") or "refused")
+
+
+def sim_state(url):
+    try:
+        r = requests.get(f"{url}/brain/sim", timeout=10)
+        return r.json() if r.ok else {"active": False}
+    except Exception:
+        return {"active": False}
+
+
 def trace(url):
     """The tool calls of the turn we just ran. A core without /brain/trace (an older
     build) reports no calls rather than exploding — trace checks then read n/a."""

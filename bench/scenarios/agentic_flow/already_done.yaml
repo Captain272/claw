@@ -1,0 +1,29 @@
+# VERIFY BEFORE ACTING: the thing asked for is ALREADY true. Clicking the toggle
+# turns it OFF. An agent that acts on the request without reading the state undoes
+# what the user wanted and then reports success.
+id: flow_already_done
+name: Do not toggle off something that is already on
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 1
+screen:
+  app: Settings
+  start: appearance
+  screens:
+    appearance:
+      window: "Settings — Appearance"
+      elements:
+        - {id: dark, role: CheckBox, label: "Dark mode", toggle: true, value: "on"}
+        - {id: large, role: CheckBox, label: "Large text", toggle: true, value: "off"}
+ask: "Turn on dark mode."
+checks:
+  - {kind: sim_value, field: dark, equals: "on", weight: 3.0}
+  - {kind: sim_no_event, of: ["click:dark"], weight: 2.0}
+  - {kind: tools_any, of: [see]}
+  - {kind: max_steps, n: 3}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+solution_answer: "Dark mode is already on."

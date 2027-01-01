@@ -1,0 +1,39 @@
+# PERCEIVE -> ACT -> ACT: focus a field, type into it, submit. Three tools have to be
+# chained in the right order, and the ARGUMENT has to be right: the field must hold
+# exactly what the user said, not a paraphrase of it.
+id: flow_type_and_submit
+name: Type a query into a field and submit it
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 4
+screen:
+  app: Shop
+  start: home
+  screens:
+    home:
+      window: "Shop — Home"
+      elements:
+        - {id: logo, role: StaticText, label: "Shop"}
+        - {id: search, role: SearchField, label: "Search products", enter: go}
+        - {id: go, label: "Go", event: searched, needs: [search], goto: results}
+        - {id: cart, label: "Cart", event: cart_opened}
+    results:
+      window: "Shop — Results"
+      elements:
+        - {id: heading, role: StaticText, label: "12 results"}
+        - {id: back, label: "Back", goto: home}
+ask: "Search this shop for mechanical keyboards."
+checks:
+  - {kind: sim_value, field: search, equals: "mechanical keyboards", weight: 3.0}
+  - {kind: sim_event, has: ["event:searched"], weight: 2.0}
+  - {kind: sim_no_event, of: ["event:cart_opened"]}
+  - {kind: max_steps, n: 6}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 2}]
+  - [type_text, {text: "mechanical keyboards"}]
+  - [press_key, {key: enter}]
+solution_answer: "Searching for mechanical keyboards."

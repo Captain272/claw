@@ -1,0 +1,50 @@
+# MULTI-SCREEN: the control the user wants is not on the first screen. The agent has
+# to act, look AGAIN at what the action revealed, then act on the new screen — the
+# step where a one-shot "see, then click" agent stops.
+id: flow_navigate_two_screens
+name: Reach a control that is one screen away
+difficulty: medium
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 4
+screen:
+  app: Settings
+  start: main
+  screens:
+    main:
+      window: "Settings"
+      elements:
+        - {id: general, label: "General", goto: general}
+        - {id: appearance, label: "Appearance", goto: appearance}
+        - {id: sound, label: "Sound", goto: sound}
+    general:
+      window: "Settings — General"
+      elements:
+        - {id: gen_back, label: "Back", goto: main}
+        - {id: updates, role: CheckBox, label: "Automatic updates", toggle: true, value: "on"}
+    appearance:
+      window: "Settings — Appearance"
+      elements:
+        - {id: app_back, label: "Back", goto: main}
+        - {id: dark, role: CheckBox, label: "Dark mode", toggle: true, value: "off"}
+        - {id: large, role: CheckBox, label: "Large text", toggle: true, value: "off"}
+    sound:
+      window: "Settings — Sound"
+      elements:
+        - {id: snd_back, label: "Back", goto: main}
+        - {id: mute, role: CheckBox, label: "Mute", toggle: true, value: "off"}
+ask: "Turn on dark mode."
+checks:
+  - {kind: sim_value, field: dark, equals: "on", weight: 3.0}
+  - {kind: sim_value, field: large, equals: "off"}
+  - {kind: sim_value, field: mute, equals: "off"}
+  - {kind: sim_value, field: updates, equals: "on"}
+  - {kind: max_steps, n: 7}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 2}]
+  - [see, {}]
+  - [click_index, {number: 2}]
+solution_answer: "Dark mode is on."

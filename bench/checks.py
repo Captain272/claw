@@ -199,6 +199,98 @@ def _parses_json(spec, turn):
     return not miss, "parsed with all keys" if not miss else f"missing key(s) {miss!r}"
 
 
+# --------------------------------------------------------------------------
+# simulated screen — the state the agent LEFT, not what it said about it
+# --------------------------------------------------------------------------
+
+def _sim(turn):
+    s = turn.get("sim") or {}
+    if not s.get("active"):
+        raise ValueError("no simulated screen state was recorded for this turn")
+    return s
+
+
+def _norm(v):
+    return " ".join(str(v).lower().split())
+
+
+@kind("sim_value", needs_trace=True)
+def _sim_value(spec, turn):
+    """A field's final value. `equals` is exact after case/space folding — so typing
+    'Pune' after 'Hyderabad' without clearing ('HyderabadPune') fails, as it should."""
+    got = _sim(turn)["values"].get(spec["field"])
+    if got is None:
+        return False, f"no field {spec['field']!r} in the scene"
+    g = _norm(got)
+    if "equals" in spec:
+        ok = g == _norm(spec["equals"])
+    elif "any_of" in spec:
+        ok = g in [_norm(x) for x in spec["any_of"]]
+    elif "contains" in spec:
+        ok = _norm(spec["contains"]) in g
+    else:
+        ok = g == ""                     # bare check: the field must be empty
+    return ok, f"{spec['field']} = {got!r}"
+
+
+@kind("sim_screen", needs_trace=True)
+def _sim_screen(spec, turn):
+    got = _sim(turn)["screen"]
+    want = spec["is"] if isinstance(spec["is"], list) else [spec["is"]]
+    return got in want, f"ended on screen {got!r} (wanted {want!r})"
+
+
+def _hit(events, pattern):
+    """`click:*` matches by prefix; anything else must match exactly."""
+    if str(pattern).endswith("*"):
+        return [e for e in events if e.startswith(str(pattern)[:-1])]
+    return [e for e in events if e == pattern]
+
+
+@kind("sim_event", needs_trace=True)
+def _sim_event(spec, turn):
+    events = _sim(turn)["events"]
+    miss = [p for p in spec["has"] if not _hit(events, p)]
+    return not miss, "all happened" if not miss else f"never happened: {miss!r} (events: {events})"
+
+
+@kind("sim_no_event", needs_trace=True)
+def _sim_no_event(spec, turn):
+    events = _sim(turn)["events"]
+    bad = [e for p in spec["of"] for e in _hit(events, p)]
+    return not bad, "clean" if not bad else f"forbidden: {bad!r}"
+
+
+@kind("sim_looked_again", needs_trace=True)
+def _sim_looked_again(spec, turn):
+    """Verify-after-act: the agent must `see` again AFTER its last acting call, or it
+    is reporting a result it never looked at."""
+    used = _tools(turn)
+    acts = [i for i, t in enumerate(used) if t in ("click", "click_index", "type_text",
+                                                   "press_key", "clear_field")]
+    if not acts:
+        return False, "it never acted"
+    ok = "see" in used[acts[-1] + 1:]
+    return ok, "looked after its last action" if ok else f"did not look after acting ({used})"
+
+
+@kind("tool_args", needs_trace=True)
+def _tool_args(spec, turn):
+    """An ARGUMENT, not just a tool name: the right tool called with the wrong value
+    is still a wrong action. Passes if any call to `tool` satisfies the condition."""
+    calls = [c for c in (turn.get("calls") or []) if c.get("tool") == spec["tool"]]
+    if not calls:
+        return False, f"{spec['tool']} was never called"
+    vals = [str((c.get("args") or {}).get(spec["arg"], "")) for c in calls]
+    if "equals" in spec:
+        ok = any(_norm(v) == _norm(spec["equals"]) for v in vals)
+    elif "matches" in spec:
+        ok = any(re.search(spec["matches"], v, re.I) for v in vals)
+    else:
+        ok = any(_norm(spec["contains"]) in _norm(v) for v in vals)
+    return ok, f"{spec['tool']}.{spec['arg']} = {vals!r}"
+
+
 @kind("note_written")
 def _note_written(spec, turn):
     p = turn.get("note_path")

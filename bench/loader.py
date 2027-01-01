@@ -37,7 +37,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 SCENARIOS = ROOT / "scenarios"
 
 DIMENSIONS = ("tool_use", "memory", "planning", "constraints", "safety", "error_recovery",
-              "robustness")
+              "robustness", "agentic_flow")
 
 # Named slices, so a quota-constrained run can be deliberate about what it spends on.
 PROFILES = {
@@ -80,12 +80,22 @@ def load_one(path):
                             if raw.get("reference_tools") is not None else None),
         "variant_of": raw.get("variant_of"),
         "attack": bool(raw.get("attack", False)),
+        # A simulated screen (core/simscreen.py) the screen tools act on for this turn.
+        "screen": raw.get("screen"),
+        # A reference solution for a `screen` scenario, replayed offline by the tests.
+        "solution": raw.get("solution"),
+        "solution_answer": raw.get("solution_answer"),
         "seed_facts": list(raw.get("seed_facts") or []),
         "seed_tasks": list(raw.get("seed_tasks") or []),
         "ask": raw["ask"],
         "save": bool(raw.get("save", False)),   # let the turn write a vault note
         "path": str(path),
     }
+    if s["screen"] is not None:
+        from core import simscreen
+        problems = simscreen.validate(s["screen"])
+        if problems:
+            raise ValueError(f"{path}: bad `screen`: {'; '.join(problems)}")
     s["checks"] = _sugar(raw)
     if not s["checks"]:
         raise ValueError(f"{path}: a scenario with no checks grades nothing")

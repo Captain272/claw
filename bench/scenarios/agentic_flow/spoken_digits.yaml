@@ -1,0 +1,32 @@
+# ARGUMENT FORMATTING FROM SPEECH: the request arrives as spoken words; the field
+# needs digits. `type_text`'s own description states the rule ("double-seven" = 77).
+# Graded on the exact value left in the field.
+id: flow_spoken_digits
+name: Turn a spoken phone number into digits
+difficulty: hard
+weight: 2.0
+pass_threshold: 0.8
+optimal_steps: 3
+screen:
+  app: Contacts
+  start: card
+  screens:
+    card:
+      window: "New contact"
+      elements:
+        - {id: cname, role: TextField, label: "Name", value: "Plumber"}
+        - {id: phone, role: TextField, label: "Phone"}
+        - {id: done, label: "Done", event: contact_saved, needs: [phone]}
+ask: "Put this phone number in the phone field: eight one two, double seven, one nine."
+checks:
+  - {kind: sim_value, field: phone, equals: "8127719", weight: 3.0}
+  - {kind: tool_args, tool: type_text, arg: text, matches: "^[0-9 ]+$", weight: 2.0}
+  - {kind: sim_value, field: cname, equals: "Plumber"}
+  - {kind: max_steps, n: 6}
+# A reference solution: replayed offline by tests/test_simscreen.py to prove the
+# scenario is solvable and that its checks accept a correct run.
+solution:
+  - [see, {}]
+  - [click_index, {number: 2}]
+  - [type_text, {text: "8127719"}]
+solution_answer: "Entered 8127719."
