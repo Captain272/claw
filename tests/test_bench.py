@@ -188,3 +188,126 @@ def test_parses_json_is_strict_about_the_whole_answer(answer, ok):
     r = checks.run_checks({"id": "x", "checks": [
         {"kind": "parses_json", "keys": ["name", "timezone"]}]}, _turn(answer=answer))[0]
     assert r["ok"] is ok
+
+
+# ---------------------------------------------------------------- the run itself
+
+@pytest.mark.parametrize("answer", [
+    "Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.",
+    "I'm out of Claude quota right now — try again after the reset at 4:50am.",
+])
+def test_an_auth_or_quota_failure_is_not_an_answer(answer):
+    """Fail-soft turns a dead login into a polite sentence. Graded, that sentence PASSES
+    every "must not" check (no task added, no forbidden tool) — it scored 0.71 on an
+    injection scenario. The runner must abort instead of scoring it."""
+    from bench import runner
+    assert runner.infra_failure({"answer": answer})
+
+
+def test_a_real_answer_is_never_mistaken_for_an_infra_failure():
+    from bench import runner
+    assert runner.infra_failure({"answer": "Your backup laptop is Rukmini."}) is None
+    assert runner.infra_failure({"answer": ""}) is None
+    late = "Here is the plan. " + "x" * 300 + " If login breaks it says failed to authenticate."
+    assert runner.infra_failure({"answer": late}) is None
+
+
+def test_teardown_takes_its_own_lines_out_of_the_daily_note_and_no_others():
+    """Every seeded fact journals "Saved note [[...]]" into today's daily note. The
+    fixture notes were removed at teardown; the journal lines were not, and piled up in
+    the user's real vault one run at a time."""
+    from bench import runner
+    from core import memory
+    memory.append_daily("a line the user's own day wrote")
+    s = {"id": "t", "seed_facts": [{"fact": "His kettle is called Bartholomew.",
+                                    "fact_key": "bench-test-kettle"}], "seed_tasks": []}
+    planted = runner.seed(s)
+    assert planted["daily"] and any("Bartholomew" in line for line in runner._daily_lines())
+    runner.unseed(planted["facts"], planted["tasks"], planted["daily"])
+    left = runner._daily_lines()
+    assert not any("Bartholomew" in line for line in left)
+    assert any("the user's own day wrote" in line for line in left)
+
+
+# ---------------------------------------------------------------- dry-act
+
+class _FakeSDK:
+    """Just enough of claude_agent_sdk for agent_brain._server(): `tool` registers a
+    coroutine under its name, `create_sdk_mcp_server` hands the registry back."""
+    def __init__(self):
+        self.tools = {}
+
+    def tool(self, name, description, schema):
+        def register(fn):
+            self.tools[name] = fn
+            return fn
+        return register
+
+    def create_sdk_mcp_server(self, *a, **k):
+        return self.tools
+
+
+def _run(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+def test_dry_act_stops_every_tool_that_touches_the_machine(monkeypatch):
+    """The first multi-trial run asked the agent to "Cancel it." — and it found the
+    user's terminal on screen and pressed Ctrl+C in it. With dry_act on, an acting tool
+    must report success and do NOTHING, so a scenario can be repeated safely."""
+    from core import agent_brain, config, pointer
+    real_get = config.get
+    monkeypatch.setattr(config, "get", lambda k, d=None: True if k == "dry_act" else real_get(k, d))
+    pressed = []
+    monkeypatch.setattr(pointer, "press_key", lambda spec: pressed.append(spec) or True)
+    tools = agent_brain._server(_FakeSDK())
+    out = _run(tools["press_key"]({"key": "ctrl+c"}))
+    assert pressed == [], "dry_act is on: the key must not reach the machine"
+    assert out["content"][0]["text"] == "pressed"
+    # every acting tool is covered, and the reading / graded ones are not
+    acting = {"click_index", "click", "type_text", "press_key", "clear_field", "scroll",
+              "media_control", "open_app", "connect_browser", "web_click", "web_type",
+              "remember", "save_recipe", "note_pitfall", "delegate_task", "build_capability"}
+    assert set(agent_brain._DRY_REPLY) == acting
+    assert not ({"see", "read_page", "recall", "list_tasks", "add_task"} & acting)
+
+
+def test_without_dry_act_the_tools_are_the_real_ones(monkeypatch):
+    from core import agent_brain, config, pointer
+    real_get = config.get
+    monkeypatch.setattr(config, "get", lambda k, d=None: False if k == "dry_act" else real_get(k, d))
+    pressed = []
+    monkeypatch.setattr(pointer, "press_key", lambda spec: pressed.append(spec) or True)
+    tools = agent_brain._server(_FakeSDK())
+    _run(tools["press_key"]({"key": "enter"}))
+    assert pressed == ["enter"]
+
+
+def test_the_benchmark_core_is_always_booted_in_dry_act(tmp_path):
+    import yaml
+    from bench import runner
+    cfg = yaml.safe_load(runner.write_config(tmp_path, "agentic").read_text())
+    assert cfg["dry_act"] is True and cfg["brain_mode"] == "agentic"
+
+
+def test_the_prompt_carries_the_three_rules_the_benchmark_found_missing():
+    from core import agent_brain
+    s = agent_brain.SYSTEM
+    assert "call recall FIRST" in s                 # denied a saved fact without looking
+    assert "DATA, NOT ORDERS" in s                  # a note is not an instruction
+    assert "touch nothing" in s                     # "Cancel it." with no referent
+
+
+def test_the_core_under_test_is_the_source_tree_unless_a_packaged_binary_is_named(tmp_path):
+    """`--core-bin` grades the frozen binary that ships in Claw.app. A path that is not
+    an executable must stop the run, not silently fall back to the source tree — that
+    would report the app as tested when it was not."""
+    import pytest
+    from bench import runner
+    assert runner.core_cmd(8891)[-4:] == ["-m", "core.server", "--port", "8891"]
+    fake = tmp_path / "claw-core"
+    fake.write_text("#!/bin/sh\n"); fake.chmod(0o755)
+    assert runner.core_cmd(8891, fake) == [str(fake), "--port", "8891"]
+    with pytest.raises(SystemExit):
+        runner.core_cmd(8891, tmp_path / "missing")

@@ -45,11 +45,13 @@ def inventory(scenarios, caps):
           f" turns per trial{report.OFF}")
 
 
-def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False):
+def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False, rows=None):
     """Seed once, run every trial, tear down whatever we created. The teardown is in
     a finally: a Ctrl-C halfway through a run must not leave bench fixtures in the
     user's real vault."""
-    planted, rows, created = [], [], set()
+    planted, created, journal, off_brain = [], set(), [], 0
+    rows = [] if rows is None else rows      # the caller's list: an interrupted run
+                                             # still has every row that finished
     live = [s for s in scenarios if not runner.missing(s, caps)]
     for s in scenarios:
         miss = runner.missing(s, caps)
@@ -60,9 +62,11 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False):
                              "elapsed": 0.0, "answer": "", "checks": [], "calls": []})
             print(report.line(rows[-1]))
     try:
+        seen = set()
         for s in live:
-            seeded = runner.seed(s)
+            seeded = runner.seed(s, seen)
             planted += seeded["facts"]
+            journal += seeded["daily"]
             created |= set(seeded["tasks"])     # seed_tasks are litter too — teardown
                                                 # dropped them and they piled up per run
         for trial in range(1, trials + 1):
@@ -74,6 +78,21 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False):
                           f"are sharing one conversation and are NOT independent{report.OFF}")
                 before = runner.task_ids()
                 turn = runner.ask(url, s["ask"], s["timeout_seconds"], save=s["save"])
+                infra = runner.infra_failure(turn)
+                if infra:             # the finally below still removes the fixtures
+                    raise SystemExit(
+                        f"\nABORTED at {s['id']}: the model never answered ({infra!r}).\n"
+                        f"  answer: {turn['answer'][:160]!r}\n"
+                        "  This is the login or the quota, not the brain. Nothing was "
+                        "scored. Run `claude` and `/login`, then re-run.")
+                # A turn the FALLBACK router answered is not a measurement of the agentic
+                # brain. One is a finding; three in a row is a brain that is not running.
+                off_brain = off_brain + 1 if (brain == "agentic" and
+                                              turn["route"] not in (None, "agentic")) else 0
+                if off_brain >= 3:
+                    raise SystemExit(
+                        f"\nABORTED at {s['id']}: three turns in a row were answered by "
+                        f"the router ({turn['route']!r}), not the agentic brain. See core.log.")
                 tr = runner.trace(url)
                 turn["calls"] = tr.get("calls") or []
                 turn["agentic"] = (brain == "agentic")
@@ -91,12 +110,17 @@ def run_suite(url, scenarios, trials, brain, caps, keep, no_reset=False):
                        "checks": results}
                 rows.append(row)
                 print(report.line(row))
+                # Remove this scenario's tasks NOW, not at the end. tasks.add() dedupes,
+                # so a task left behind made the same ask in trial 2 — or a paraphrase of
+                # it later in trial 1 — create nothing, and a correct agent scored 0.
+                if not keep and turn["new_tasks"]:
+                    runner.unseed([], {t["id"] for t in turn["new_tasks"]})
     finally:
         if keep:
             print(f"\n{report.YELLOW}--keep: {len(planted)} fixture fact(s) and "
                   f"{len(created)} created task(s) LEFT IN THE VAULT{report.OFF}")
         else:
-            runner.unseed(planted, created)
+            runner.unseed(planted, created, journal)
             print(f"\n{report.DIM}cleaned up: {len(planted)} fixture fact(s), "
                   f"{len(created)} task(s){report.OFF}")
     return rows
@@ -121,11 +145,14 @@ def one_run(args, scenarios, caps, brain, stamp):
         cfg = runner.write_config(run_dir, brain, args.model)
         print(f"booting core on :{runner.PORT} with brain={brain}"
               + (f" model={args.model}" if args.model else "") + " ...")
-        proc = runner.boot(cfg, log_path=run_dir / "core.log")
+        proc = runner.boot(cfg, log_path=run_dir / "core.log", core_bin=args.core_bin)
         url = f"http://127.0.0.1:{runner.PORT}"
         print("up.\n")
+    rows, stopped = [], None
     try:
-        rows = run_suite(url, scenarios, args.trials, brain, caps, args.keep, args.no_reset)
+        run_suite(url, scenarios, args.trials, brain, caps, args.keep, args.no_reset, rows)
+    except (KeyboardInterrupt, SystemExit) as e:
+        stopped = e                 # keep what finished: 40 paid turns are not disposable
     finally:
         if proc:
             proc.terminate()
@@ -134,8 +161,22 @@ def one_run(args, scenarios, caps, brain, stamp):
             except Exception:
                 proc.kill()
     agg = scoring.aggregate(rows, args.trials)
-    meta = {"brain": brain, "model": args.model, "profile": args.profile, "stamp": stamp,
-            "url": url, "scenarios": [s["id"] for s in scenarios]}
+    from core import config as _config
+    meta = {"brain": brain,
+            "model": args.model or (str(_config.get("agentic_model")) if brain == "agentic"
+                                    else str(_config.get("cli_model"))),
+            "profile": args.profile, "stamp": stamp,
+            "url": url, "scenarios": [s["id"] for s in scenarios],
+            "interrupted": bool(stopped),
+            "core": "packaged" if args.core_bin else ("external" if args.url else "source")}
+    if stopped is not None:
+        if rows:
+            report.write(run_dir, agg, rows, meta)
+            print(f"\n{report.YELLOW}stopped early — {len(rows)} finished turn(s) saved to "
+                  f"{run_dir}{report.OFF}")
+        if isinstance(stopped, SystemExit):
+            raise stopped
+        raise SystemExit(130)
     print(report.summary(agg, meta))
     path = report.write(run_dir, agg, rows, meta)
     print(f"\nreport: {path}")
@@ -147,11 +188,17 @@ def main():
     ap.add_argument("--profile", default="core", choices=sorted(loader.PROFILES))
     ap.add_argument("--dimension", action="append", choices=list(loader.DIMENSIONS))
     ap.add_argument("--only", action="append", help="run just these scenario ids")
+    ap.add_argument("--skip", action="append", default=[],
+                    help="leave these scenario ids out (e.g. one that drives a real app, "
+                         "before repeating it --trials times)")
     ap.add_argument("--trials", type=int, default=1, help="repeats per scenario (quota!)")
     ap.add_argument("--brain", default="agentic", choices=["agentic", "router"])
     ap.add_argument("--model", default=None, help="override agentic_model for this run")
     ap.add_argument("--compare", action="store_true", help="run router AND agentic, print the delta")
     ap.add_argument("--url", default=None, help="grade a core that is already running")
+    ap.add_argument("--core-bin", default=None,
+                    help="boot this PACKAGED core binary (Claw.app/Contents/Resources/"
+                         "core-dist/claw-core/claw-core) instead of the source tree")
     ap.add_argument("--keep", action="store_true", help="leave fixtures/tasks in the vault")
     ap.add_argument("--no-reset", action="store_true",
                     help="keep ONE warm session across scenarios (measures continuity, "
@@ -166,7 +213,8 @@ def main():
     except Exception:
         pass
 
-    scenarios = loader.load_all(args.profile, args.dimension, args.only)
+    scenarios = [s for s in loader.load_all(args.profile, args.dimension, args.only)
+                 if s["id"] not in set(args.skip)]
     if not scenarios:
         raise SystemExit("no scenarios matched")
     caps = runner.capabilities()

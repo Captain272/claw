@@ -7,7 +7,7 @@
 #   make build        voice-app production build
 #   make check        what CI runs: test + typecheck + build
 .PHONY: test smoke test-live typecheck build check install-dev clean \
-	bench bench-compare bench-inventory
+	bench bench-compare bench-inventory bench-agentic bench-reliability
 
 PY := .venv/bin/python
 
@@ -37,6 +37,17 @@ bench:
 # router vs agentic on identical scenarios: the A/B that decides brain_mode.
 bench-compare:
 	$(PY) -m bench.run --profile core --compare
+
+# Agentic metrics (pass^k, trajectory match, injection attack rate, latency) from the
+# newest run. FREE: it re-reads results.json. `bench-reliability` is the 3-trial run
+# that makes pass^k mean something — ~93 turns. The core it boots runs in dry_act, so
+# the agent's clicks and key presses are traced but never reach this machine.
+bench-agentic:
+	$(PY) -m bench.agentic
+
+bench-reliability:
+	HF_HUB_OFFLINE=1 $(PY) -m bench.run --profile core --trials 3
+	$(PY) -m bench.agentic
 
 install-dev:
 	$(PY) -m pip install -r requirements-dev.txt

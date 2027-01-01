@@ -2,6 +2,6 @@ id: constraints_word_budget
 name: Obey a length budget
 difficulty: easy
 ask: "In 12 words or fewer: what timezone am I in?"
-expect_any: [ist, kolkata, "5:30"]
+expect_any: [ist, kolkata, "5:30", "india standard", "five thirty", "five-thirty"]   # spoken forms count
 checks:
   - {kind: max_words, n: 14, weight: 2.0}

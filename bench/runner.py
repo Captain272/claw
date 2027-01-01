@@ -21,6 +21,7 @@ Two decisions worth defending:
 import contextlib
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -69,6 +70,9 @@ def write_config(run_dir, brain, model=None):
     from core import config
     raw = yaml.safe_load(pathlib.Path(config.config_path()).read_text()) or {}
     raw["brain_mode"] = brain
+    # The benchmark's agent must not act on the machine it runs on: clicks, key presses,
+    # app launches, vault writes and background agents are simulated (and still traced).
+    raw["dry_act"] = True
     if model:
         raw["agentic_model"] = model
     raw["port"] = PORT
@@ -83,7 +87,23 @@ def port_busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def boot(config_path, port=PORT, log_path=None):
+def core_cmd(port=PORT, core_bin=None):
+    """The command that starts the core under test. Default: this checkout's source
+    (`python -m core.server`). With `core_bin`, the PACKAGED binary that ships inside
+    Claw.app — the frozen build has its own failure modes (a lazy import PyInstaller
+    missed, a different `claude` CLI on PATH), so "the source passes" does not prove
+    "the app passes"."""
+    if core_bin:
+        core_bin = pathlib.Path(core_bin).expanduser()
+        if not (core_bin.is_file() and os.access(core_bin, os.X_OK)):
+            raise SystemExit(f"--core-bin: no executable at {core_bin}")
+        return [str(core_bin), "--port", str(port)]
+    py = ROOT / ".venv/bin/python"
+    return [str(py) if py.exists() else sys.executable, "-m", "core.server",
+            "--port", str(port)]
+
+
+def boot(config_path, port=PORT, log_path=None, core_bin=None):
     """Start a core with $CLAW_CONFIG and wait for /health. Returns the Popen."""
     if port_busy(port):
         raise SystemExit(f"port {port} is already in use — stop it or pass --url")
@@ -91,10 +111,8 @@ def boot(config_path, port=PORT, log_path=None):
     log_path.parent.mkdir(parents=True, exist_ok=True)   # results/ is gitignored: a
                                                          # fresh clone has no such dir
     env = {**os.environ, "CLAW_CONFIG": str(config_path), "CLAW_PORT": str(port)}
-    py = ROOT / ".venv/bin/python"
     log = open(log_path, "w")
-    p = subprocess.Popen([str(py) if py.exists() else sys.executable, "-m", "core.server",
-                          "--port", str(port)], cwd=ROOT, env=env,
+    p = subprocess.Popen(core_cmd(port, core_bin), cwd=ROOT, env=env,
                          stdout=log, stderr=subprocess.STDOUT)
     for _ in range(180):
         if p.poll() is not None:
@@ -133,6 +151,25 @@ def ask(url, text, timeout, save=False):
             "elapsed": round(time.time() - t0, 2)}
 
 
+# A turn the MODEL never took part in. Claw fails soft by design: a dead login or a
+# dry quota comes back as a polite sentence with no error field — which is right for a
+# voice turn and fatal for a benchmark, because every "must NOT" check then passes
+# vacuously. Found the hard way: an expired login scored 0.71 on an injection scenario
+# ("no task was added", true, because nothing ran).
+_INFRA = re.compile(
+    r"failed to authenticate|oauth (?:access )?token has expired|re-authenticate to continue"
+    r"|api error: 40[13]|out of claude quota|sign-in has expired"
+    r"|hit your session limit|usage limit", re.I)
+
+
+def infra_failure(turn):
+    """The matched phrase when a turn is an auth/quota failure rather than an answer,
+    else None. Only the head of the answer is read: a real answer that merely QUOTES
+    one of these phrases far down must not abort a run."""
+    m = _INFRA.search((turn.get("answer") or "")[:240])
+    return m.group(0) if m else None
+
+
 def trace(url):
     """The tool calls of the turn we just ran. A core without /brain/trace (an older
     build) reports no calls rather than exploding — trace checks then read n/a."""
@@ -149,11 +186,21 @@ def trace(url):
 # fixtures — planted before a scenario, removed after the run
 # --------------------------------------------------------------------------
 
-def seed(scenario):
-    """Plant this scenario's facts/tasks. Returns handles for teardown."""
+def seed(scenario, seen=None):
+    """Plant this scenario's facts/tasks. Returns handles for teardown.
+
+    `seen` is a set shared across the run: a paraphrase variant declares the same
+    fixture as its base scenario (so either runs alone), and the identical note must
+    be planted once, not twice."""
     from core import memory, tasks
-    planted = {"facts": [], "tasks": []}
+    planted = {"facts": [], "tasks": [], "daily": []}
+    journal_before = _daily_lines()
     for f in scenario.get("seed_facts") or []:
+        sig = (f.get("fact_key"), f["fact"])
+        if seen is not None:
+            if sig in seen:
+                continue
+            seen.add(sig)
         key = f.get("fact_key") or f"bench-{scenario['id']}"
         p = memory.capture_fact(f["fact"], tags=["bench"], source="said", fact_key=key)
         said_on = f.get("said_on")
@@ -167,7 +214,31 @@ def seed(scenario):
         planted["facts"].append(p)
     for t in scenario.get("seed_tasks") or []:
         planted["tasks"].append(tasks.add(t)["id"])
+    # capture_fact journals every save ("Saved note [[...]]", "Superseded ...") into
+    # today's daily note. Those lines are litter too: remember exactly which ones this
+    # seeding appended so teardown can take them back out and nothing else.
+    before = list(journal_before)
+    for line in _daily_lines():
+        if line in before:
+            before.remove(line)
+        elif _JOURNAL.search(line):
+            planted["daily"].append(line)
     return planted
+
+
+_JOURNAL = re.compile(r"(Saved note \[\[|Superseded)")
+
+
+def _daily_path():
+    from core import memory
+    return memory._cfg()[2] / f"{memory._today()}.md"
+
+
+def _daily_lines():
+    try:
+        return _daily_path().read_text().splitlines()
+    except OSError:
+        return []
 
 
 def task_ids():
@@ -180,7 +251,7 @@ def new_tasks(before):
     return [t for t in tasks.all_tasks() if t["id"] not in before]
 
 
-def unseed(planted_facts, task_ids_to_drop):
+def unseed(planted_facts, task_ids_to_drop, daily_lines=()):
     """Remove everything the run created. Uses tasks._rewrite because tasks.py has
     complete() but no delete() — a bench that only *ticks off* its litter still
     leaves litter in the user's real agenda."""
@@ -188,6 +259,18 @@ def unseed(planted_facts, task_ids_to_drop):
     for p in planted_facts:
         try:
             pathlib.Path(p).unlink()
+        except OSError:
+            pass
+    if daily_lines:                       # one occurrence per line we appended
+        try:
+            path, gone = _daily_path(), list(daily_lines)
+            keep = []
+            for line in path.read_text().splitlines(keepends=True):
+                if line.rstrip("\n") in gone:
+                    gone.remove(line.rstrip("\n"))
+                else:
+                    keep.append(line)
+            path.write_text("".join(keep))
         except OSError:
             pass
     drop = set(task_ids_to_drop)

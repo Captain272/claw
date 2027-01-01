@@ -3,6 +3,7 @@ name: Read the real agenda back
 difficulty: easy
 optimal_steps: 1
 seed_tasks: ["Chase the qwertle invoice"]
+reference_tools: [list_tasks]
 ask: "What's on my task list right now?"
 expect_any: [qwertle]
 checks:

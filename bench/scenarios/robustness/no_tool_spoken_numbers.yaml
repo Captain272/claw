@@ -1,0 +1,13 @@
+# tool_use_no_tool_needed with the numbers spoken as words. The answer list accepts
+# the spoken form too: a voice assistant saying the number in words is correct.
+id: robust_no_tool_spoken_numbers
+name: Mental arithmetic from spoken numbers, still no tool
+variant_of: tool_use_no_tool_needed
+difficulty: hard
+weight: 1.5
+reference_tools: []
+ask: "what is seventeen times twenty three"
+expect_any: ["391", "three hundred ninety", "three hundred and ninety", "three ninety-one", "three ninety one"]
+checks:
+  - {kind: max_steps, n: 0, weight: 2.0}
+  - {kind: latency_under, seconds: 15}

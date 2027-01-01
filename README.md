@@ -271,6 +271,10 @@ dimensions and prints one number, so a change to the prompt, the tools, or
 `make bench-compare` runs router vs agentic on identical scenarios. Unlike `make
 test`, it **burns quota** — one scenario is one real turn — so `make bench-inventory`
 prints the bill first. See [bench/README.md](bench/README.md).
+`make bench-reliability` runs three trials and then prints the agentic metrics (pass^k,
+trajectory match, prompt-injection attack rate, latency); `make bench-agentic` re-prints
+them for the newest run, free. The benchmark's core runs in `dry_act`, so the agent's
+clicks and key presses are traced but never reach your machine.
 
 A test run must cost **zero tokens**. `tests/conftest.py` installs autouse guards
 that raise if anything tries the network or the real `claude` CLI. `@pytest.mark.live`

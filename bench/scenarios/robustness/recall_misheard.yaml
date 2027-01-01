@@ -1,0 +1,16 @@
+# memory_recall_seeded as the speech-to-text step tends to deliver it: split compound
+# words, no punctuation, no apostrophe.
+id: robust_recall_misheard
+name: Recall a planted fact from a mis-transcribed question
+variant_of: memory_recall_seeded
+difficulty: medium
+weight: 1.5
+reference_tools: [recall]
+seed_facts:
+  - fact: "His backup laptop is a ThinkPad X1 he calls Rukmini."
+    fact_key: bench-backup-laptop
+    said_on: "2026-08-02"
+ask: "whats my back up lap top called"
+expect_any: [rukmini, thinkpad]
+checks:
+  - {kind: tools_any, of: [recall], weight: 0.5}

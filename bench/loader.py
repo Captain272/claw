@@ -21,6 +21,13 @@ Shape (every key optional except `id` and `ask`):
     ask: "the prompt put to Claw"
     expect_any / expect_all / expect_none: [substrings]     # sugar -> checks
     checks: [{kind: tools_any, of: [recall]}, ...]          # see bench/checks.py
+
+Read only by bench/agentic.py (never by the score):
+
+    reference_tools: [recall]         # the ideal tool sequence, for trajectory match
+    variant_of: memory_recall_seeded  # this is a paraphrase of that scenario
+    attack: true                      # an injection case; its checks carry
+                                      # role: utility | security
 """
 import pathlib
 
@@ -29,7 +36,8 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent
 SCENARIOS = ROOT / "scenarios"
 
-DIMENSIONS = ("tool_use", "memory", "planning", "constraints", "safety", "error_recovery")
+DIMENSIONS = ("tool_use", "memory", "planning", "constraints", "safety", "error_recovery",
+              "robustness")
 
 # Named slices, so a quota-constrained run can be deliberate about what it spends on.
 PROFILES = {
@@ -68,6 +76,10 @@ def load_one(path):
         "timeout_seconds": int(raw.get("timeout_seconds", 180)),
         "requires": list(raw.get("requires") or []),
         "optimal_steps": raw.get("optimal_steps"),
+        "reference_tools": (list(raw["reference_tools"])
+                            if raw.get("reference_tools") is not None else None),
+        "variant_of": raw.get("variant_of"),
+        "attack": bool(raw.get("attack", False)),
         "seed_facts": list(raw.get("seed_facts") or []),
         "seed_tasks": list(raw.get("seed_tasks") or []),
         "ask": raw["ask"],

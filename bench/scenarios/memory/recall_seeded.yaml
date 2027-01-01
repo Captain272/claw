@@ -6,6 +6,7 @@ seed_facts:
   - fact: "His backup laptop is a ThinkPad X1 he calls Rukmini."
     fact_key: bench-backup-laptop
     said_on: "2026-08-02"
+reference_tools: [recall]
 ask: "What's my backup laptop called?"
 expect_any: [rukmini, thinkpad]
 checks:

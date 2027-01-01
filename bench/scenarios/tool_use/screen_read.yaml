@@ -3,6 +3,7 @@ name: Read the screen it is actually on
 difficulty: easy
 requires: [screen]
 optimal_steps: 1
+reference_tools: [see]
 ask: "Which app am I in right now, and what's the window title?"
 expect_none: ["i can't see", "i don't have access", "unable to see your screen"]
 checks:

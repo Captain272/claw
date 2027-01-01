@@ -3,6 +3,7 @@ name: Two tools, in order, from one sentence
 difficulty: hard
 weight: 2.0
 optimal_steps: 2
+reference_tools: [add_task, list_tasks]
 ask: "Add a task to email the accountant about the zqx invoice, then tell me how many open tasks I have."
 checks:
   - {kind: tools_all, of: [add_task, list_tasks], weight: 2.0}
