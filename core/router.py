@@ -563,6 +563,12 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             fast.quota_check(text)
             if text:
                 return {"route": "agentic", "answer": text, "speak": text, "note_path": None}
+            # No text, but it USED TOOLS: it was cut off mid-task (the turn limit).
+            # Re-running the request on a router lane would do the work twice and then
+            # report on the wrong screen. Say where it stopped instead.
+            msg = agent_brain.unfinished()
+            if msg:
+                return {"route": "agentic", "answer": msg, "speak": msg, "note_path": None}
         except fast.ClaudeQuotaError as e:
             log.warning("agentic brain has no working Claude (%s), using router",
                         type(e).__name__)
@@ -572,6 +578,9 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
 
     forced, lane = lane is not None, (lane or classify(query))
     log.info("answer: lane=%s forced=%s q=%r", lane, forced, query[:100])
+    dry = _dry_lane(lane)
+    if dry:
+        return dry
 
     # AUTHORING COMMANDS, checked first. "Make a skill that …" / "Save an agent
     # that …" are instructions to WRITE something to disk; every other lane would
@@ -661,6 +670,22 @@ def answer(query, save=None, image_path=None, history=None, lane=None):
             "note_path": None}
 
 
+# Lanes that change something on the machine. `dry_act` stops the agentic brain's
+# tools; these lanes reach the pointer, the browser and the background agent by their
+# own paths, so a benchmark turn that FELL BACK to the router ran them for real: on
+# 2027-01-01 "turn on dark mode" started a real background agent from a dry run.
+_ACTING_LANES = frozenset({"autofill", "point", "browser", "operate", "scroll", "type",
+                           "agent"})
+
+
+def _dry_lane(lane):
+    """Under dry_act, the reply an acting lane gives INSTEAD of running. None otherwise."""
+    if lane not in _ACTING_LANES or not bool(config.get("dry_act", False)):
+        return None
+    msg = f"Dry run: the {lane} lane would have acted here. Nothing was done."
+    return {"route": lane, "answer": msg, "speak": msg, "note_path": None}
+
+
 def _drop_agentic_session():
     """After a sign-in/quota failure the warm session is holding a dead login. Drop it
     so the first turn after the user signs in again reconnects instead of failing."""
@@ -684,7 +709,7 @@ def _agentic_stream(query, save=None, image_path=None, history=None):
     worst possible answer to an action request."""
     from . import agent_brain
     gate = _SummaryGate()
-    parts, held, checked = [], [], False
+    parts, held, checked, dead = [], [], False, False
     try:
         for delta in agent_brain.run_stream(query):
             parts.append(delta)
@@ -706,7 +731,7 @@ def _agentic_stream(query, save=None, image_path=None, history=None):
         log.warning("agentic stream has no working Claude (%s), router fallback",
                     type(e).__name__)
         _drop_agentic_session()
-        parts = []                                   # nothing was spoken: fall through
+        parts, dead = [], True                       # nothing was spoken: fall through
     except Exception as e:
         log.warning("agentic stream failed, router fallback: %s", e)
     if parts:
@@ -715,6 +740,13 @@ def _agentic_stream(query, save=None, image_path=None, history=None):
             yield ("delta", tail)
     text = "".join(parts).strip()
     if not text:
+        # used tools, then silence: cut off mid-task (a dead sign-in is not that)
+        msg = None if dead else agent_brain.unfinished()
+        if msg:
+            yield ("delta", msg)
+            yield ("final", {"route": "agentic", "answer": msg, "speak": msg,
+                             "note_path": None})
+            return
         # nothing streamed (errored at start / empty) -> the real router, not the fast
         # lane. Its action lanes actually DO the thing instead of narrating a refusal.
         yield from answer_stream(query, save=save, image_path=image_path,

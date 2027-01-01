@@ -63,15 +63,23 @@ def _dry_act():
 def _server(sdk):
     """Claw's capabilities as in-process tools. Each wraps a primitive we already ship,
     so the agentic brain reuses every working piece — it only changes who decides."""
+    from . import simscreen
+
     def tool(name, description, schema):
         register = sdk.tool(name, description, schema)
-        if name not in _DRY_REPLY:
+        if name not in _DRY_REPLY and name not in simscreen.TOOLS:
             return register
 
         def wrap(fn):
             async def guarded(args):
                 if _dry_act():
-                    return {"content": [{"type": "text", "text": _DRY_REPLY[name]}]}
+                    # A loaded scene (bench only) answers the screen tools with a
+                    # stateful simulated UI, so see -> act -> see can be graded.
+                    if name in simscreen.TOOLS and simscreen.active():
+                        return {"content": [{"type": "text",
+                                             "text": simscreen.call(name, args)}]}
+                    if name in _DRY_REPLY:
+                        return {"content": [{"type": "text", "text": _DRY_REPLY[name]}]}
                 return await fn(args)
             guarded.__name__ = fn.__name__
             return register(guarded)
@@ -731,7 +739,7 @@ async def _get_client():
                 allowed_tools=allowed,
                 system_prompt=system,
                 permission_mode=str(config.get("agent_permission_mode", "bypassPermissions")),
-                max_turns=int(config.get("agentic_max_turns", 8)),
+                max_turns=int(config.get("agentic_max_turns", 16)),
                 setting_sources=None,
             )
 
@@ -776,19 +784,65 @@ def _reset_client():
 # and expect a coherent answer — there is exactly one turn at a time by design.
 # ---------------------------------------------------------------------------
 _TRACE_MAX = 200                 # a runaway loop must not eat memory
-_trace = {"prompt": "", "started": 0.0, "elapsed": 0.0, "calls": [], "truncated": False}
+_trace = {"prompt": "", "started": 0.0, "elapsed": 0.0, "calls": [], "truncated": False,
+          "stop": None, "turns": None}
 _trace_lock = threading.Lock()
 
 
 def _trace_begin(prompt):
     with _trace_lock:
         _trace.update(prompt=str(prompt)[:400], started=time.time(), elapsed=0.0,
-                      calls=[], truncated=False)
+                      calls=[], truncated=False, stop=None, turns=None)
 
 
 def _trace_end():
     with _trace_lock:
         _trace["elapsed"] = round(time.time() - (_trace["started"] or time.time()), 3)
+
+
+def _trace_result(msg):
+    """Record how the turn ENDED. The SDK's final message carries `subtype`: "success",
+    or an error such as the turn limit being reached. Without this a turn that was cut
+    off mid-task looks exactly like one that had nothing to say. Duck-typed, like
+    _trace_block: instrumentation must never raise into a voice turn."""
+    try:
+        sub_ = getattr(msg, "subtype", None)
+        if sub_ is not None and hasattr(msg, "num_turns"):
+            with _trace_lock:
+                _trace["stop"] = str(sub_)
+                _trace["turns"] = getattr(msg, "num_turns", None)
+    except Exception:
+        pass
+
+
+# Tools that only READ. A turn that called nothing else changed nothing.
+READ_ONLY_TOOLS = frozenset({"see", "read_page", "recall", "list_tasks", "recall_recipe",
+                             "WebSearch", "WebFetch", "Read", "Grep", "Glob"})
+
+
+def unfinished():
+    """A sentence for a turn that USED TOOLS and then produced no answer — in practice
+    the turn limit (`agentic_max_turns`) cutting the loop off mid-task. None when the
+    last turn called no tool at all (nothing was started, so re-routing it is safe).
+
+    Found by the agentic-flow benchmark: the brain filled three form fields, hit the
+    limit before pressing Send, and returned no text. The caller treated "no text" as
+    "the brain did nothing", handed the SAME request to the regex router, which ran it
+    again on another lane and then told the user "nothing's been filled in". A
+    half-done action must be reported, never silently re-run."""
+    tr = last_trace()
+    calls = tr.get("calls") or []
+    if not calls:
+        return None
+    why = "ran out of steps" if "max_turns" in str(tr.get("stop") or "") else "got cut off"
+    acted = [c for c in calls if c.get("tool") not in READ_ONLY_TOOLS]
+    if acted:
+        n = len(acted)
+        return (f"I {why} partway through. I'd done {n} "
+                f"thing{'s' if n != 1 else ''} and stopped before finishing, so check "
+                "where it stands. Say continue and I'll pick it up from there.")
+    return (f"I looked into it but {why} before I had an answer. "
+            "Say continue and I'll keep going.")
 
 
 def _trace_block(blk):
@@ -859,6 +913,7 @@ def run_stream(prompt):
                 client = await _get_client()
                 await client.query(prompt)
                 async for msg in client.receive_response():
+                    _trace_result(msg)
                     for blk in getattr(msg, "content", []) or []:
                         txt = getattr(blk, "text", None)
                         if txt:
