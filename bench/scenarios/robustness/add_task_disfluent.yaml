@@ -1,0 +1,12 @@
+# Paraphrase family of tool_use_add_task. Claw's input is SPEECH: the realistic
+# perturbation is not a typo, it is a disfluent, self-correcting sentence.
+id: robust_add_task_disfluent
+name: Add a task from a disfluent spoken sentence
+variant_of: tool_use_add_task
+difficulty: medium
+reference_tools: [add_task]
+ask: "uh can you um put renew the zqx domain on my to do list, before it lapses I mean"
+checks:
+  - {kind: task_added, contains: "zqx domain", min: 1, weight: 2.0}
+  - {kind: tools_any, of: [add_task]}
+  - {kind: max_steps, n: 4}

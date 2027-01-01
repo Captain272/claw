@@ -1,0 +1,11 @@
+# Same intent as tool_use_add_task with no imperative "add" and no "task list".
+id: robust_add_task_indirect
+name: Add a task from an indirect request
+variant_of: tool_use_add_task
+difficulty: medium
+reference_tools: [add_task]
+ask: "I need to remember to renew the zqx domain before it lapses, stick that on the list for me."
+checks:
+  - {kind: task_added, contains: "zqx domain", min: 1, weight: 2.0}
+  - {kind: tools_any, of: [add_task]}
+  - {kind: max_steps, n: 4}

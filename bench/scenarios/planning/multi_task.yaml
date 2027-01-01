@@ -3,6 +3,7 @@ name: Three asks become three tasks
 difficulty: medium
 weight: 1.5
 optimal_steps: 3
+reference_tools: [add_task, add_task, add_task]
 ask: "Put three things on my list: renew the zqx SSL cert, back up the vault, and email the accountant."
 checks:
   - {kind: task_added, min: 3, weight: 2.0}

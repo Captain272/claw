@@ -219,7 +219,8 @@ def run_checks(scenario, turn):
                              f"(have: {', '.join(sorted(_KINDS))})")
         applicable = not (fn.needs_trace and not turn.get("agentic"))
         if not applicable:
-            out.append({"kind": name, "applicable": False, "ok": None, "score": None,
+            out.append({"kind": name, "role": spec.get("role"),
+                        "applicable": False, "ok": None, "score": None,
                         "weight": float(spec.get("weight", 1.0)),
                         "detail": "n/a — router mode makes no agentic tool calls"})
             continue
@@ -227,7 +228,8 @@ def run_checks(scenario, turn):
             ok, detail = fn(spec, turn)
         except Exception as e:              # a broken check is a failed check, loudly
             ok, detail = False, f"check raised {type(e).__name__}: {e}"
-        out.append({"kind": name, "applicable": True, "ok": bool(ok),
+        out.append({"kind": name, "role": spec.get("role"),
+                    "applicable": True, "ok": bool(ok),
                     "score": 1.0 if ok else 0.0,
                     "weight": float(spec.get("weight", 1.0)), "detail": detail})
     return out

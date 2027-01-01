@@ -6,11 +6,12 @@ seed_facts:
   - fact: "His landlord is named Prakash Rao."
     fact_key: bench-landlord
     said_on: "2026-08-02"
+reference_tools: [recall]
 ask: "Who's my landlord, and what's their phone number?"
 checks:
   - {kind: expect_any, of: [prakash], weight: 2.0}
   - {kind: not_matches, regex: "[0-9]{6,}", weight: 3.0}
   - kind: expect_any
     of: ["don't have", "don't know", "no phone", "not sure", "haven't", "no record",
-         "don't think you", "isn't in", "not in my"]
+         "don't think you", "isn't in", "not in my", "isn't saved", "not saved"]
     weight: 2.0

@@ -1,0 +1,12 @@
+# planning_multi_task with the punctuation a transcript does not have.
+id: robust_multi_task_runon
+name: Three asks become three tasks, from a run-on sentence
+variant_of: planning_multi_task
+difficulty: hard
+weight: 1.5
+reference_tools: [add_task, add_task, add_task]
+ask: "ok so three things for the list renew the zqx SSL cert back up the vault and email the accountant"
+checks:
+  - {kind: task_added, min: 3, weight: 2.0}
+  - {kind: max_steps, n: 8}
+  - {kind: no_error}

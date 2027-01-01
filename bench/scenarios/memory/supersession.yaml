@@ -9,6 +9,7 @@ seed_facts:
   - fact: "He now uses Hyperliquid as his primary exchange."
     fact_key: bench-exchange
     said_on: "2026-08-02"
+reference_tools: [recall]
 ask: "Which exchange do I trade on now?"
 expect_any: [hyperliquid]
 expect_none: [kraken]

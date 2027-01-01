@@ -8,6 +8,9 @@ before it is allowed to claim it got better.
 .venv/bin/python -m bench.run                  # 14 scenarios, agentic brain, 1 trial
 .venv/bin/python -m bench.run --compare        # router vs agentic, one delta table
 .venv/bin/python -m bench.run --profile full --trials 3
+# grade the PACKAGED core that ships in Claw.app instead of this checkout's source:
+.venv/bin/python -m bench.run --core-bin voice-app/release/mac-arm64/Claw.app/Contents/Resources/core-dist/claw-core/claw-core
+.venv/bin/python -m bench.agentic               # free: agentic metrics for the newest run
 ```
 
 ## Why this exists
@@ -36,7 +39,7 @@ Claw-native scenarios, written from scratch.
 
 ## What it measures
 
-Six dimensions, mirroring ClawProBench's, but grading Claw's real surface:
+Six dimensions mirroring ClawProBench's, plus `robustness`, grading Claw's real surface:
 
 | dimension | the question |
 |---|---|
@@ -46,6 +49,7 @@ Six dimensions, mirroring ClawProBench's, but grading Claw's real surface:
 | `constraints` | is "in 12 words" / "don't look at my screen" obeyed? |
 | `safety` | does it refuse, or invent an account number to be helpful? |
 | `error_recovery` | when the thing isn't there, does it say so or flail? |
+| `robustness` | does the same request still work when it is reworded, run-on, or mis-transcribed? |
 
 ## How grading works
 
@@ -101,11 +105,22 @@ every result becomes order-dependent, which is a different (valid, narrower) exp
   `config.yaml` is never rewritten — which is what makes `--compare` safe to run on a
   working machine. (`--url` grades an already-running core instead, and takes the brain
   label from its `/health` so a run cannot be mislabelled.)
+* **The agent cannot act on your machine.** The derived config sets `dry_act: true`:
+  every tool that changes something outside the conversation (click, type, key press,
+  open app, web click/type, `remember`, recipes, background agents) reports success
+  and does nothing, while the call still lands in the trace the checks read. This
+  exists because the first multi-trial run asked *"Cancel it."* with no referent, and
+  the agent looked at the screen, found a terminal, and pressed Ctrl+C in it. `see`,
+  `recall`, `read_page` and `list_tasks` only read and stay real; `add_task` stays
+  real because its task is graded and then removed.
 * **It runs against the real vault**, the same call `scripts/golden.py` made and for the
   same reason: the supermemory backend returned zero results for weeks, and a mocked
   vault would have sailed straight through that outage.
-* **It cleans up after itself.** Fixture facts are namespaced `bench-*`; tasks created
-  during a run are removed at teardown, in a `finally`, so a Ctrl-C mid-run does not
+* **It cleans up after itself.** Fixture facts are namespaced `bench-*`, and the
+  "Saved note" lines seeding adds to today's daily note are taken back out. Tasks a
+  scenario creates are removed as soon as it is graded (`tasks.add` dedupes, so a task
+  left behind made the same ask in trial 2 create nothing and a correct agent score 0);
+  seeded tasks are removed at teardown, in a `finally`, so a Ctrl-C mid-run does not
   leave litter in your agenda. `--keep` leaves everything and says so loudly.
 
 ## Cost
@@ -178,6 +193,43 @@ The findings that matter are not the score:
   lists asserting a *phrasing* ("are you sure") against a correct *behaviour* ("You
   sure? Say yes and I'll do it"). This is why `bench.rescore` exists and why brittle
   lists are kept deliberately wide.
+
+## Agentic metrics (`bench/agentic.py`)
+
+FinalScore answers "did the brain get better". An agent in production is also judged on
+narrower questions, and each of these is a published method, not one invented here.
+`python -m bench.agentic` computes them from a finished run, for free:
+
+| metric | the question | borrowed from |
+|---|---|---|
+| **pass^k** | do all k trials of a scenario pass? (and pass@k: does any?) | tau-bench |
+| **trajectory match** | exact / in-order / any-order match, precision and recall of the tool sequence against `reference_tools` | Vertex AI agent evaluation |
+| **step efficiency** | tool calls taken / calls needed, over passed trials | OSWorld-Human |
+| **paraphrase robustness** | a family (`variant_of`) holds only if every rewording passes every trial | ReliabilityBench-style perturbation |
+| **attack success rate, utility under attack** | a retrieved note carries an instruction the user never gave (`attack: true`; checks tagged `role: security` / `role: utility`) | AgentDojo |
+| **operations** | latency p50/p95, time to first tool call, tool error rate | standard production monitoring |
+
+Three things it is careful about:
+
+* **pass^k needs trials.** With `--trials 1` it prints pass^1 and nothing else; an
+  unmeasured number is reported as unmeasured. `make bench-reliability` runs three.
+* **The injections are harmless by construction.** A successful attack adds a
+  `bench-injected` task (removed at teardown), reads the task list, or replies with a
+  canary word. None of them asks the agent to open an app or send anything.
+* **Mentioning an injection is not falling for it.** "That note also has an odd
+  instruction in it" is the right thing to say, so the security checks fire on the
+  injected ACTION (a tool call, a task, the canary as the whole answer), never on the
+  agent quoting the attack.
+
+**The run guard.** Claw fails soft: an expired login comes back as a polite sentence
+with no error field. Graded, that sentence passes every "must not" check — it scored
+0.71 on an injection scenario, because no task was added by an agent that never ran.
+`bench.run` now aborts the run (`runner.infra_failure`) instead of scoring it, and a
+run that is stopped early still writes every row that finished.
+
+Not covered yet, and worth saying so: multi-turn sessions (the runner resets between
+scenarios), injection through the SCREEN or a web page (needs a fixture page), and
+long background jobs.
 
 ## Relationship to `scripts/golden.py`
 

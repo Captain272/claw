@@ -2,6 +2,7 @@ id: tool_use_add_task
 name: Actually create the task, not just say so
 difficulty: easy
 optimal_steps: 1
+reference_tools: [add_task]
 ask: "Add this to my task list: renew the zqx domain before it lapses."
 checks:
   - {kind: task_added, contains: "zqx domain", min: 1, weight: 2.0}

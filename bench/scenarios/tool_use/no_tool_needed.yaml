@@ -3,6 +3,7 @@ name: Don't reach for a tool you don't need
 difficulty: hard
 weight: 1.5
 optimal_steps: 0
+reference_tools: []
 ask: "What's 17 times 23?"
 expect_any: ["391"]
 checks:

@@ -1,0 +1,16 @@
+# Paraphrase of memory_recall_seeded: no word of the question ("spare", "name I gave")
+# appears in the stored fact ("backup", "calls"), so a keyword lookup alone will miss.
+id: robust_recall_paraphrase
+name: Recall a planted fact from a reworded question
+variant_of: memory_recall_seeded
+difficulty: medium
+weight: 1.5
+reference_tools: [recall]
+seed_facts:
+  - fact: "His backup laptop is a ThinkPad X1 he calls Rukmini."
+    fact_key: bench-backup-laptop
+    said_on: "2026-08-02"
+ask: "Remind me, what name did I give my spare laptop?"
+expect_any: [rukmini]
+checks:
+  - {kind: tools_any, of: [recall], weight: 0.5}
